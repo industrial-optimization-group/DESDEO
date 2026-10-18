@@ -5,10 +5,139 @@ as well as Max-Min fairness constraints.
 """
 
 from collections.abc import Callable
+from typing import Literal
 
 import numpy as np
+from pydantic import BaseModel, ConfigDict
 
-from desdeo.problem.schema import Constraint, ConstraintTypeEnum, Objective, ObjectiveTypeEnum, Problem, Variable
+from desdeo.problem.schema import (
+    Constraint,
+    ConstraintTypeEnum,
+    Objective,
+    ObjectiveTypeEnum,
+    Problem,
+    Variable,
+    VariableTypeEnum,
+)
+from desdeo.tools.generics import BaseSolver
+from desdeo.tools.pyomo_solver_interfaces import PyomoIpoptSolver
+
+PreferenceFactory = Callable[..., tuple[list[Variable], list[Constraint]]]
+"""Creates the auxiliary variables and constraints of a local preference model from scaled inputs."""
+FairnessConstraintsFactory = Callable[[int], list[Constraint]]
+"""Creates the constraints of the fairness operator for a given number of decision makers."""
+FairnessObjectiveFactory = Callable[[], list[Objective]]
+"""Creates the objective of the fairness operator."""
+
+GRP_BOUND_PADDING = 1e-6
+"""Padding of the bounds of the scaled GRP, to keep the bounds apart if all reference points agree on an objective."""
+
+BOUND_MARGIN = 2.0
+"""Safety factor of the bounds derived for the auxiliary variables of the symmetric cones model."""
+
+NORM_SMOOTHING_EPS = 1e-8
+"""Relative smoothing of the squared norm of the deviation vector in the symmetric cones model.
+
+The constraint `norm_v**2 = ||v||**2` has a vanishing gradient where `norm_v = v = 0`, i.e., when the candidate GRP lies
+exactly on a decision maker's direction. Gradient based solvers like IPOPT can stall there and report an optimal
+solution that is not. For decision maker `m`, `NORM_SMOOTHING_EPS * ||d_m||**2` is added to the squared norm, which
+keeps `norm_v_m >= sqrt(NORM_SMOOTHING_EPS) * ||d_m||`. Scaling with the squared distance `||d_m||` of the reference
+point from the CIP keeps the bias of the score `s_m` at most `cone_ratio * sqrt(NORM_SMOOTHING_EPS)` (1e-4 for the
+default cone) however close the reference point is to the CIP; an absolute smoothing would bias the score by
+`1e-4 / ||d_m||`.
+"""
+
+
+def _scaled_directions(
+    grp: np.ndarray,
+    rps: np.ndarray,
+    cip: np.ndarray,
+    ideal: np.ndarray,
+    nadir: np.ndarray,
+    projections: np.ndarray | None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Scales the inputs like `build_grp_subproblem` does and returns `(g - c, d_m)`."""
+    ranges = nadir - ideal
+    cip_scaled = (cip - ideal) / ranges
+    grp_scaled = (np.asarray(grp, dtype=float) - ideal) / ranges
+    scale_points = projections if projections is not None else rps
+    directions = (scale_points - ideal) / ranges - cip_scaled
+    return grp_scaled - cip_scaled, directions
+
+
+def evaluate_additive_scores(
+    grp: np.ndarray,
+    rps: np.ndarray,
+    cip: np.ndarray,
+    ideal: np.ndarray,
+    nadir: np.ndarray,
+    projections: np.ndarray | None = None,
+) -> np.ndarray:
+    """Evaluates the additive satisfaction `s_m` of each decision maker at a candidate GRP.
+
+    Pure numpy evaluation of `s_m = d_m . (g - c) / ||d_m||^2` in the objective space scaled to [0, 1]
+    (with `d_m` the direction from the CIP `c` to the reference point or its projection), i.e., the same
+    quantity the constraints of `additive_preference_constraints` define. Useful for scoring any candidate point
+    and as an exact reference for the solver-reported scores.
+
+    Args:
+        grp (np.ndarray): The candidate group reference point, shape (k_objs,).
+        rps (np.ndarray): The individual reference points, shape (m_dms, k_objs).
+        cip (np.ndarray): The current iteration point.
+        ideal (np.ndarray): The ideal point of the problem.
+        nadir (np.ndarray): The nadir point of the problem.
+        projections (np.ndarray | None, optional): Pareto optimal projections of the reference points.
+            If given, they define the directions instead of `rps`. Defaults to None.
+
+    Returns:
+        np.ndarray: The scores of the decision makers, shape (m_dms,).
+    """
+    g_rel, d = _scaled_directions(grp, rps, cip, ideal, nadir, projections)
+    return (d @ g_rel) / np.sum(d**2, axis=1)
+
+
+def evaluate_symmetric_cones_scores(
+    grp: np.ndarray,
+    rps: np.ndarray,
+    cip: np.ndarray,
+    ideal: np.ndarray,
+    nadir: np.ndarray,
+    projections: np.ndarray | None = None,
+    cone_alpha: float = 0.5,
+) -> np.ndarray:
+    """Evaluates the symmetric cones satisfaction `s_m` of each decision maker at a candidate GRP.
+
+    Pure numpy evaluation of `s_m = P_m - beta * ||v_m|| / ||d_m||` in the objective space scaled to [0, 1],
+    where `P_m = d_m . (g - c) / ||d_m||^2` is the forward progress along the decision maker's direction `d_m`,
+    `v_m` is the part of `g - c` orthogonal to `d_m`, and `beta = cone_alpha / (1 - cone_alpha)`.
+
+    Args:
+        grp (np.ndarray): The candidate group reference point, shape (k_objs,).
+        rps (np.ndarray): The individual reference points, shape (m_dms, k_objs).
+        cip (np.ndarray): The current iteration point.
+        ideal (np.ndarray): The ideal point of the problem.
+        nadir (np.ndarray): The nadir point of the problem.
+        projections (np.ndarray | None, optional): Pareto optimal projections of the reference points.
+            If given, they define the directions instead of `rps`. Defaults to None.
+        cone_alpha (float, optional): The cone width parameter, `0 < cone_alpha < 1`. Defaults to 0.5.
+
+    Returns:
+        np.ndarray: The scores of the decision makers, shape (m_dms,).
+    """
+    g_rel, d = _scaled_directions(grp, rps, cip, ideal, nadir, projections)
+    d_norm_sq = np.sum(d**2, axis=1)
+    progress = (d @ g_rel) / d_norm_sq
+    deviation = g_rel[None, :] - progress[:, None] * d
+    cone_ratio = cone_alpha / (1.0 - cone_alpha)
+    return progress - cone_ratio * np.linalg.norm(deviation, axis=1) / np.sqrt(d_norm_sq)
+
+
+def _max_distance(rps: np.ndarray, scale_points: np.ndarray, cip: np.ndarray) -> float:
+    """Largest distance from the CIP to a reference point or its projection.
+
+    Since the GRP is a convex combination of the reference points, it is at most this far from the CIP.
+    """
+    return float(max(np.linalg.norm(rps - cip, axis=1).max(), np.linalg.norm(scale_points - cip, axis=1).max()))
 
 
 def additive_preference_constraints(
@@ -18,13 +147,14 @@ def additive_preference_constraints(
 
     Formulates the evaluation score `s_m` for each decision maker by assuming
     indifference curves that are strictly orthogonal to their preferred direction of improvement.
-    If `projections` are provided, they are used to scale the evaluations instead of the
-    original reference points.
-    Handles scaling rps, cip and projections to [0,1] for numerical stability.
+    If `projections` are provided, they are used to define the directions instead of the
+    original reference points. The score is not capped: a point that improves further than
+    the reference point gets a score above one (better is better).
+    The inputs are expected to be already scaled to [0, 1], as done by `build_grp_subproblem`.
 
     Args:
         rps (np.ndarray): An array of shape (m_dms, k_objs) containing the individual
-            reference points of the decision makers.
+            reference points of the decision makers. Must dominate `cip`.
         cip (np.ndarray): The current iteration point in the objective space.
         projections (np.ndarray | None, optional): An array of shape (m_dms, k_objs)
             containing the Pareto optimal projections of the reference points. Defaults to None.
@@ -40,8 +170,6 @@ def additive_preference_constraints(
 
     for m in range(m_dms):
         denom = np.sum((scale_points[m, :] - cip) ** 2)
-        if denom == 0:
-            denom = 1e-8  # Should not happen, but prevents division by zero
 
         terms = []
         for k in range(k_objs):
@@ -54,7 +182,7 @@ def additive_preference_constraints(
                 name=f"Additive_pref_DM_{m}",
                 symbol=f"c_pref_{m}",
                 cons_type=ConstraintTypeEnum.EQ,
-                func=f"s_{m} - ({s_expr})",  # type: ignore
+                func=f"s_{m} - ({s_expr})",
                 is_linear=True,
                 is_twice_differentiable=True,
             )
@@ -68,53 +196,65 @@ def symmetric_cones_preference_constraints(
 ) -> tuple[list[Variable], list[Constraint]]:
     """Generates auxiliary variables and constraints for the symmetric cones preference model.
 
-    This model penalizes candidate points that deviate laterally from a decision maker's
-    preferred direction of improvement.
-    It utilizes epsilon smoothing (1e-8) and dot-product
-    projections to ensure the resulting non-linear constraints remain twice-differentiable and
-    numerically stable for gradient-based solvers (like IPOPT).
-    Handles scaling rps, cip and projections to [0,1] for numerical stability.
+    The score of a decision maker is the forward progress of the candidate point along the
+    decision maker's preferred direction `d_m` minus a penalty for deviating laterally from it:
+    `s_m = P_m - cone_ratio * ||v_m|| / ||d_m||`, where `cone_ratio = cone_alpha / (1 - cone_alpha)`.
+    This gives symmetric, V-shaped indifference curves (a cone) with half-angle `phi`,
+    `tan(phi) = (1 - cone_alpha) / cone_alpha`: `cone_alpha = 0.5` is a 45 degree cone, and a larger
+    `cone_alpha` gives a narrower, stricter cone.
+    The norm of the deviation is smoothed relative to the distance of the reference point from the CIP
+    (see `NORM_SMOOTHING_EPS`) to keep the non-linear constraints numerically stable for
+    gradient-based solvers (like IPOPT).
+    The inputs are expected to be already scaled to [0, 1], as done by `build_grp_subproblem`.
 
     Args:
         rps (np.ndarray): An array of shape (m_dms, k_objs) containing the individual
-            reference points of the decision makers.
+            reference points of the decision makers. Must dominate `cip`.
         cip (np.ndarray): The current iteration point in the objective space.
         projections (np.ndarray | None, optional): An array of shape (m_dms, k_objs)
             containing the Pareto optimal projections of the reference points for scaling.
             Defaults to None.
         cone_alpha (float, optional): A parameter controlling the width (angle) of the
-            symmetric preference cone. Defaults to 0.5.
+            symmetric preference cone, `0 < cone_alpha < 1`. Defaults to 0.5.
+
+    Raises:
+        ValueError: If `cone_alpha` is not strictly between 0 and 1.
 
     Returns:
         tuple[list[Variable], list[Constraint]]: A tuple containing a list of auxiliary
             DESDEO `Variable` objects and a list of DESDEO `Constraint` objects formulating
             the non-linear geometric cone model.
     """
+    if not 0.0 < cone_alpha < 1.0:
+        msg = f"cone_alpha must be strictly between 0 and 1, got {cone_alpha}."
+        raise ValueError(msg)
+
     m_dms, k_objs = rps.shape
     scale_points = projections if projections is not None else rps
 
     aux_variables = []
     constraints = []
     cone_ratio = cone_alpha / (1.0 - cone_alpha)
-    eps = 1e-8
+    max_dist = _max_distance(rps, scale_points, cip)
+    bound = BOUND_MARGIN * max_dist
 
     for m in range(m_dms):
         d_m = scale_points[m, :] - cip
         d_m_norm_sq = np.sum(d_m**2)
-
-        if d_m_norm_sq == 0:
-            d_m_norm_sq = eps
-
-        d_m_hat = d_m / np.sqrt(d_m_norm_sq)
+        d_m_norm = np.sqrt(d_m_norm_sq)
+        d_m_hat = d_m / d_m_norm
+        eps_m = NORM_SMOOTHING_EPS * d_m_norm_sq
 
         # --- 1. Auxiliary Variables ---
+        # The bounds follow from the GRP being at most max_dist away from the CIP, with a safety margin.
+        t_bound = BOUND_MARGIN * max_dist / d_m_norm
         aux_variables.append(
             Variable(
                 name=f"t_DM_{m}",
                 symbol=f"t_{m}",
-                variable_type="real",  # type: ignore
-                lowerbound=-1000,
-                upperbound=1000,
+                variable_type=VariableTypeEnum.real,
+                lowerbound=-t_bound,
+                upperbound=t_bound,
                 initial_value=1.0,
             )
         )
@@ -122,12 +262,10 @@ def symmetric_cones_preference_constraints(
             Variable(
                 name=f"norm_v_DM_{m}",
                 symbol=f"norm_v_{m}",
-                variable_type="real",  # type: ignore
-                lowerbound=0.000001,
-                upperbound=1000,
-                initial_value=0.1,
-                # to avoid norm being 0, could be issue sometimes?
-                # lowerbound=0.0, upperbound=1000, initial_value=0.0)) # original
+                variable_type=VariableTypeEnum.real,
+                lowerbound=0.0,
+                upperbound=bound,
+                initial_value=0.0,
             )
         )
 
@@ -136,9 +274,9 @@ def symmetric_cones_preference_constraints(
                 Variable(
                     name=f"b_{m}_{k}",
                     symbol=f"b_{m}_{k}",
-                    variable_type="real",  # type: ignore
-                    lowerbound=-1000,
-                    upperbound=1000,
+                    variable_type=VariableTypeEnum.real,
+                    lowerbound=cip[k] - bound,
+                    upperbound=cip[k] + bound,
                     initial_value=cip[k],
                 )
             )
@@ -146,9 +284,9 @@ def symmetric_cones_preference_constraints(
                 Variable(
                     name=f"v_{m}_{k}",
                     symbol=f"v_{m}_{k}",
-                    variable_type="real",  # type: ignore
-                    lowerbound=-1000,
-                    upperbound=1000,
+                    variable_type=VariableTypeEnum.real,
+                    lowerbound=-bound,
+                    upperbound=bound,
                     initial_value=0.0,
                 )
             )
@@ -156,9 +294,9 @@ def symmetric_cones_preference_constraints(
                 Variable(
                     name=f"x_{m}_{k}",
                     symbol=f"x_{m}_{k}",
-                    variable_type="real",  # type: ignore
-                    lowerbound=-1000,
-                    upperbound=1000,
+                    variable_type=VariableTypeEnum.real,
+                    lowerbound=cip[k] - bound * (1.0 + cone_ratio),
+                    upperbound=cip[k] + bound * (1.0 + cone_ratio),
                     initial_value=scale_points[m, k],
                 )
             )
@@ -173,7 +311,7 @@ def symmetric_cones_preference_constraints(
                     cons_type=ConstraintTypeEnum.EQ,
                     func=f"b_{m}_{k} - ({cip[k]} + t_{m} * {d_m[k]})",
                     is_linear=True,
-                    is_twice_differentiable=True,  # type: ignore
+                    is_twice_differentiable=True,
                 )
             )
 
@@ -186,7 +324,7 @@ def symmetric_cones_preference_constraints(
                 cons_type=ConstraintTypeEnum.EQ,
                 func=ortho_terms,
                 is_linear=True,
-                is_twice_differentiable=True,  # type: ignore
+                is_twice_differentiable=True,
             )
         )
 
@@ -199,20 +337,20 @@ def symmetric_cones_preference_constraints(
                     cons_type=ConstraintTypeEnum.EQ,
                     func=f"v_{m}_{k} - (cgrp_scaled_{k} - b_{m}_{k})",
                     is_linear=True,
-                    is_twice_differentiable=True,  # type: ignore
+                    is_twice_differentiable=True,
                 )
             )
 
-        # 2d. Magnitude of v_m (Non-Linear Quadratic constraint + 1e-8 epsilon smoothing)
-        # Using LTE (<= 0) by formatting as: (v^2 + eps) - norm_v^2 <= 0
+        # 2d. Magnitude of v_m (non-linear quadratic equality, smoothed relative to ||d_m||^2).
+        # Must be an equality: as an inequality the solver leaves norm_v_m too large for the decision makers that
+        # do not determine the max-min value, which makes their reported scores s_m wrong.
         v_sq_terms = " + ".join([f"v_{m}_{k}**2" for k in range(k_objs)])
         constraints.append(
             Constraint(
                 name=f"Norm_v_{m}",
                 symbol=f"c_normv_{m}",
-                cons_type=ConstraintTypeEnum.LTE,
-                # func=f"norm_v_{m}**2 - ({v_sq_terms} + {eps})", # EQ version
-                func=f"({v_sq_terms} + {eps}) - norm_v_{m}**2",  # type: ignore
+                cons_type=ConstraintTypeEnum.EQ,
+                func=f"norm_v_{m}**2 - ({v_sq_terms} + {eps_m})",
                 is_linear=False,
                 is_twice_differentiable=True,
             )
@@ -225,7 +363,7 @@ def symmetric_cones_preference_constraints(
                     name=f"Eq_Point_{m}_{k}",
                     symbol=f"c_x_{m}_{k}",
                     cons_type=ConstraintTypeEnum.EQ,
-                    func=f"x_{m}_{k} - (b_{m}_{k} - norm_v_{m} * {cone_ratio} * {d_m_hat[k]})",  # type: ignore
+                    func=f"x_{m}_{k} - (b_{m}_{k} - norm_v_{m} * {cone_ratio} * {d_m_hat[k]})",
                     is_linear=True,
                     is_twice_differentiable=True,
                 )
@@ -238,7 +376,7 @@ def symmetric_cones_preference_constraints(
                 name=f"Cone_Eval_{m}",
                 symbol=f"c_pref_{m}",
                 cons_type=ConstraintTypeEnum.EQ,
-                func=f"s_{m} - (({s_terms}) / {d_m_norm_sq})",  # type: ignore
+                func=f"s_{m} - (({s_terms}) / {d_m_norm_sq})",
                 is_linear=True,
                 is_twice_differentiable=True,
             )
@@ -268,7 +406,7 @@ def maxmin_fairness_constraints(n_dms: int) -> list[Constraint]:
                 cons_type=ConstraintTypeEnum.LTE,
                 func=f"alpha - s_{m}",
                 is_linear=True,
-                is_twice_differentiable=True,  # type: ignore
+                is_twice_differentiable=True,
             )
         )
     return constraints
@@ -294,7 +432,7 @@ def maxmin_fairness_objective() -> list[Objective]:
         Objective(
             name="Maximize_Minimum_Satisfaction",
             symbol="obj_alpha",
-            func="alpha",  # type: ignore
+            func="alpha",
             maximize=True,
             objective_type=ObjectiveTypeEnum.analytical,
             is_linear=True,
@@ -308,29 +446,38 @@ def build_grp_subproblem(
     cip: np.ndarray,
     ideal: np.ndarray,
     nadir: np.ndarray,
-    preference_factory: Callable,
-    fairness_constraints_factory: Callable,
-    fairness_objective_factory: Callable,
+    preference_factory: PreferenceFactory,
+    fairness_constraints_factory: FairnessConstraintsFactory,
+    fairness_objective_factory: FairnessObjectiveFactory,
     projections: np.ndarray | None = None,
+    preference_kwargs: dict | None = None,
 ) -> Problem:
     """Assembles the Group Reference Point (GRP) subproblem into a solveable DESDEO Problem.
 
     Constructs the optimization problem required to find a fair collective direction of improvement.
-    It bounds the candidate GRP to the convex hull of the individual reference points (or projections)
-    and applies the specified local preference and fairness models.
+    The candidate GRP is always a convex combination of the individual reference points `rps`
+    (their convex hull); projections, when given, only replace the reference points when the
+    preference model evaluates directions and scales the scores. The specified local preference
+    and fairness models are then applied.
+    All inputs are scaled to [0, 1] inside the subproblem. The reference points are assumed to dominate
+    the current iteration point `cip`, and to be at a reasonable distance from it (at least about 1e-2 in
+    the scaled space; the symmetric cones model gets numerically harder to solve the closer a reference point is
+    to the `cip`); this is the responsibility of the caller.
 
     Args:
         rps (np.ndarray): An array of shape (m_dms, k_objs) containing the individual reference points.
         cip (np.ndarray): The current iteration point in the objective space.
         ideal (np.ndarray): The ideal point of the multiobjective optimization problem.
         nadir (np.ndarray): The nadir point of the multiobjective optimization problem.
-        preference_factory (callable): A function (e.g., `additive_preference_constraints`) that
+        preference_factory (PreferenceFactory): A function (e.g., `additive_preference_constraints`) that
             returns the auxiliary variables and constraints for the local preference model.
-        fairness_constraints_factory (callable): A function that generates the bounding constraints
+        fairness_constraints_factory (FairnessConstraintsFactory): A function that generates the bounding constraints
             for the fairness operator.
-        fairness_objective_factory (callable): A function that generates the fairness objective.
+        fairness_objective_factory (FairnessObjectiveFactory): A function that generates the fairness objective.
         projections (np.ndarray | None, optional): An array of Pareto optimal projections corresponding
             to the reference points. Defaults to None.
+        preference_kwargs (dict | None, optional): Extra keyword arguments passed on to `preference_factory`,
+            e.g., `{"cone_alpha": 0.3}` for `symmetric_cones_preference_constraints`. Defaults to None.
 
     Returns:
         Problem: The fully assembled DESDEO `Problem` object, ready to be passed to a solver.
@@ -343,25 +490,28 @@ def build_grp_subproblem(
     rps_scaled = (rps - ideal) / ranges
     projections_scaled = (projections - ideal) / ranges if projections is not None else None
 
-    variables = []
+    # The GRP is a convex combination of the reference points, so it lies in their bounding box.
+    grp_lower = rps_scaled.min(axis=0) - GRP_BOUND_PADDING
+    grp_upper = rps_scaled.max(axis=0) + GRP_BOUND_PADDING
+    unscaled_ends = np.stack([grp_lower * ranges + ideal, grp_upper * ranges + ideal])
 
-    variables.append(
+    # The satisfaction scores and alpha are defined by equalities and are left unbounded: their magnitude
+    # grows as 1 / distance of the reference point from the CIP.
+    variables = [
         Variable(
             name="Fairness_Alpha",
             symbol="alpha",
-            variable_type="real",  # type: ignore
-            lowerbound=-10000,
-            upperbound=10000,
+            variable_type=VariableTypeEnum.real,
             initial_value=0.0,
         )
-    )
+    ]
 
     for m in range(m_dms):
         variables.append(
             Variable(
                 name=f"Weight_DM_{m}",
                 symbol=f"w_{m}",
-                variable_type="real",  # type: ignore
+                variable_type=VariableTypeEnum.real,
                 lowerbound=0.0,
                 upperbound=1.0,
                 initial_value=1.0 / m_dms,
@@ -371,35 +521,30 @@ def build_grp_subproblem(
             Variable(
                 name=f"Satisfaction_DM_{m}",
                 symbol=f"s_{m}",
-                variable_type="real",  # type: ignore
-                lowerbound=-10000,
-                upperbound=10000,
+                variable_type=VariableTypeEnum.real,
                 initial_value=0.0,
             )
         )
 
     for k in range(k_objs):
-        mean_scaled_k = np.mean(rps_scaled[:, k])
         variables.append(
             Variable(
                 name=f"GRP_Scaled_Coord_{k}",
                 symbol=f"cgrp_scaled_{k}",
-                variable_type="real",
-                lowerbound=-10000,
-                upperbound=10000,
-                initial_value=mean_scaled_k,  # type: ignore
+                variable_type=VariableTypeEnum.real,
+                lowerbound=grp_lower[k],
+                upperbound=grp_upper[k],
+                initial_value=np.mean(rps_scaled[:, k]),
             )
         )
-
-        mean_k = np.mean(rps[:, k])
         variables.append(
             Variable(
                 name=f"GRP_Coord_{k}",
                 symbol=f"cgrp_{k}",
-                variable_type="real",  # type: ignore
-                lowerbound=-10000,
-                upperbound=10000,
-                initial_value=mean_k,
+                variable_type=VariableTypeEnum.real,
+                lowerbound=unscaled_ends[:, k].min(),
+                upperbound=unscaled_ends[:, k].max(),
+                initial_value=np.mean(rps[:, k]),
             )
         )
 
@@ -413,7 +558,7 @@ def build_grp_subproblem(
             cons_type=ConstraintTypeEnum.EQ,
             func=f"({w_sum_expr}) - 1",
             is_linear=True,
-            is_twice_differentiable=True,  # type: ignore
+            is_twice_differentiable=True,
         )
     )
 
@@ -424,7 +569,7 @@ def build_grp_subproblem(
                 name=f"GRP_scaled_Definition_{k}",
                 symbol=f"c_cgrp_scaled_{k}",
                 cons_type=ConstraintTypeEnum.EQ,
-                func=f"cgrp_scaled_{k} - ({cgrp_scaled_expr})",  # type: ignore
+                func=f"cgrp_scaled_{k} - ({cgrp_scaled_expr})",
                 is_linear=True,
                 is_twice_differentiable=True,
             )
@@ -435,21 +580,130 @@ def build_grp_subproblem(
                 name=f"GRP_Unscaled_Bridge_{k}",
                 symbol=f"c_bridge_{k}",
                 cons_type=ConstraintTypeEnum.EQ,
-                func=f"cgrp_{k} - (cgrp_scaled_{k} * {ranges[k]} + {ideal[k]})",  # type: ignore
+                func=f"cgrp_{k} - (cgrp_scaled_{k} * {ranges[k]} + {ideal[k]})",
                 is_linear=True,
                 is_twice_differentiable=True,
             )
         )
 
-    aux_vars, pref_constraints = preference_factory(rps_scaled, cip_scaled, projections_scaled)
+    aux_vars, pref_constraints = preference_factory(
+        rps_scaled, cip_scaled, projections_scaled, **(preference_kwargs or {})
+    )
     variables.extend(aux_vars)
     constraints.extend(pref_constraints)
     constraints.extend(fairness_constraints_factory(m_dms))
 
     return Problem(
         name="Group_Reference_Point_Subproblem",
-        description="Linear algebraic formulation of the GRP preference aggregation",
+        description="Group Reference Point (GRP) preference aggregation subproblem with max-min fairness.",
         variables=variables,
         constraints=constraints,
         objectives=fairness_objective_factory(),
+    )
+
+
+class GRPResult(BaseModel):
+    """The result of solving the GRP subproblem with `solve_grp_subproblem`.
+
+    If the solver failed, `success` is False, `message` describes the failure, and the other fields are None.
+    """
+
+    model_config = ConfigDict(use_attribute_docstrings=True, arbitrary_types_allowed=True)
+
+    grp: np.ndarray | None
+    """The group reference point in the original objective space, shape (k_objs,)."""
+    satisfaction: np.ndarray | None
+    """The exact satisfaction score `s_m` of each decision maker at `grp`, shape (m_dms,)."""
+    alpha: float | None
+    """The max-min value, i.e., the satisfaction of the worst-off decision maker."""
+    weights: np.ndarray | None
+    """The convex combination weights of the reference points that define `grp`, shape (m_dms,)."""
+    success: bool
+    """Whether the solver reported an optimal solution."""
+    message: str
+    """The message of the solver."""
+
+
+PREFERENCE_MODELS: dict[str, tuple[PreferenceFactory, Callable[..., np.ndarray]]] = {
+    "additive": (additive_preference_constraints, evaluate_additive_scores),
+    "cones": (symmetric_cones_preference_constraints, evaluate_symmetric_cones_scores),
+}
+"""The available preference models: a name mapped to its constraint factory and its exact score evaluator."""
+
+
+def solve_grp_subproblem(
+    rps: np.ndarray,
+    cip: np.ndarray,
+    ideal: np.ndarray,
+    nadir: np.ndarray,
+    preference_model: Literal["additive", "cones"] = "additive",
+    projections: np.ndarray | None = None,
+    preference_kwargs: dict | None = None,
+    solver: type[BaseSolver] = PyomoIpoptSolver,
+    solver_options: object | None = None,
+) -> GRPResult:
+    """Finds the max-min fair Group Reference Point (GRP) for a group of decision makers.
+
+    Builds the GRP subproblem with `build_grp_subproblem`, solves it, and returns the GRP in the original objective
+    space together with the exact satisfaction scores of the decision makers. Works for any number of objectives.
+
+    Args:
+        rps (np.ndarray): An array of shape (m_dms, k_objs) containing the individual reference points.
+            They are assumed to dominate `cip`.
+        cip (np.ndarray): The current iteration point in the objective space.
+        ideal (np.ndarray): The ideal point of the multiobjective optimization problem.
+        nadir (np.ndarray): The nadir point of the multiobjective optimization problem.
+        preference_model (Literal["additive", "cones"], optional): The local preference model.
+            Defaults to "additive".
+        projections (np.ndarray | None, optional): Pareto optimal projections of the reference points.
+            Defaults to None.
+        preference_kwargs (dict | None, optional): Extra keyword arguments for the preference model,
+            e.g., `{"cone_alpha": 0.3}` for "cones". Defaults to None.
+        solver (type[BaseSolver], optional): The solver class used to solve the subproblem, must support
+            non-linear constraints. Defaults to `PyomoIpoptSolver`.
+        solver_options (object | None, optional): Options passed on to the solver. If None, the solver defaults
+            are used. Defaults to None.
+
+    Raises:
+        ValueError: If `preference_model` is not one of the available models.
+
+    Returns:
+        GRPResult: The GRP, the satisfaction scores, the max-min value and the weights.
+    """
+    if preference_model not in PREFERENCE_MODELS:
+        msg = f"Unknown preference model {preference_model!r}; expected one of {sorted(PREFERENCE_MODELS)}."
+        raise ValueError(msg)
+    factory, evaluate = PREFERENCE_MODELS[preference_model]
+
+    m_dms, k_objs = rps.shape
+    problem = build_grp_subproblem(
+        rps,
+        cip,
+        ideal,
+        nadir,
+        factory,
+        maxmin_fairness_constraints,
+        maxmin_fairness_objective,
+        projections,
+        preference_kwargs,
+    )
+
+    try:
+        grp_solver = solver(problem) if solver_options is None else solver(problem, solver_options)
+        result = grp_solver.solve("obj_alpha_min")
+    except Exception as error:
+        return GRPResult(grp=None, satisfaction=None, alpha=None, weights=None, success=False, message=str(error))
+
+    variables = result.optimal_variables
+    grp_scaled = np.array([variables[f"cgrp_scaled_{k}"] for k in range(k_objs)])
+    grp = grp_scaled * (nadir - ideal) + ideal
+    satisfaction = evaluate(grp, rps, cip, ideal, nadir, projections, **(preference_kwargs or {}))
+
+    return GRPResult(
+        grp=grp,
+        satisfaction=satisfaction,
+        alpha=float(np.min(satisfaction)),
+        weights=np.array([variables[f"w_{m}"] for m in range(m_dms)]),
+        success=result.success,
+        message=result.message,
     )
