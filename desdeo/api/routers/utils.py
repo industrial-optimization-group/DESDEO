@@ -45,6 +45,7 @@ from desdeo.api.models.problem import (
     SiteSelectionMetaData,
     SolutionDescriptionMetaData,
     SolverSelectionMetadata,
+    StartingSolutionMetaData,
     StationaryModelMetaData,
 )
 from desdeo.api.models.session import CreateSessionRequest
@@ -277,6 +278,17 @@ def find_graphical_metadata(problem_id: int, db_session: Session) -> GraphicalMo
         .where(ProblemMetaDataDB.problem_id == problem_id)
         .order_by(GraphicalModelMetaData.id.desc())
     ).first()
+
+
+def find_starting_solution(problem_id: int, db_session: Session) -> SolverResults | None:
+    """The most recently added `StartingSolutionMetaData` solution of `problem_id`, if any."""
+    stored = db_session.exec(
+        select(StartingSolutionMetaData)
+        .join(ProblemMetaDataDB, StartingSolutionMetaData.metadata_id == ProblemMetaDataDB.id)
+        .where(ProblemMetaDataDB.problem_id == problem_id)
+        .order_by(StartingSolutionMetaData.id.desc())
+    ).first()
+    return None if stored is None else SolverResults.model_validate(stored.solver_results)
 
 
 def find_stationary_metadata(problem_id: int, db_session: Session) -> StationaryModelMetaData | None:

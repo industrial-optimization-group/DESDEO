@@ -218,7 +218,8 @@ def _cumulus_solve(client: TestClient, problem_db: ProblemDB, solver_options: di
 def test_cumulus_with_solver_options(client: TestClient, session_and_user: dict, monkeypatch: pytest.MonkeyPatch):
     """CUMULUS solve passes merged solver_options to the solver constructor."""
     monkeypatch.setattr(utils, "_problem_cache", OrderedDict())
-    problem_db = _add(session_and_user, solver="cvxpy", solver_options={"verbose": False})
+    # Without a stored starting solution, initialization solves with the stored options alone.
+    problem_db = _add(session_and_user, solver="cvxpy", solver_options={"verbose": False}, status_quo_start=False)
 
     captured: list = []
 

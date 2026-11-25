@@ -68,8 +68,10 @@ from .stationary_lp import (
     flatten_stationary_step,
     full_observation_information_set,
     read_randomised_policy,
+    stationary_lp_variables,
     stationary_payoff_table,
     stationary_value_iteration,
+    status_quo_policies,
 )
 
 __all__ = [
@@ -122,8 +124,10 @@ __all__ = [
     "promote_to_decisions",
     "read_policy_from_solution",
     "read_randomised_policy",
+    "stationary_lp_variables",
     "stationary_payoff_table",
     "stationary_step_posteriors",
     "stationary_value_iteration",
+    "status_quo_policies",
     "validate_assumptions",
 ]

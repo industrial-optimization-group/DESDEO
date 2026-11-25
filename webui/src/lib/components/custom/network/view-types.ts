@@ -25,6 +25,10 @@ export interface NetworkNodeData extends Record<string, unknown> {
 	label: string;
 	states?: string[];
 	description?: string;
+	/** Longer description of each state, aligned with `states`. */
+	stateDescriptions?: string[];
+	/** The decision whose previous-step value this node is; drawn in the decision style. */
+	previousOf?: string;
 	detail: DetailLevel;
 	highlight: HighlightState;
 	/** Whether clicking one of this node's states sets/clears hard evidence on it — true for

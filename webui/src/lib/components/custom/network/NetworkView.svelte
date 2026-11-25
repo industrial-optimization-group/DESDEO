@@ -219,6 +219,8 @@
 						label: n.label,
 						states: n.states,
 						description: n.description,
+						stateDescriptions: n.state_descriptions ?? undefined,
+						previousOf: n.previous_of ?? undefined,
 						detail,
 						highlight: highlightStateFor(n.id, highlights),
 						editable: !readonly && isNodeEditable(n.kind, mode),

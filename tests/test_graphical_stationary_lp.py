@@ -53,9 +53,11 @@ from desdeo.problem.graphical import (
     full_observation_information_set,
     initial_state_distribution,
     read_randomised_policy,
+    stationary_lp_variables,
     stationary_payoff_table,
     stationary_step_posteriors,
     stationary_value_iteration,
+    status_quo_policies,
 )
 from desdeo.problem.graphical.index_map import mixed_radix_encode
 from desdeo.problem.schema import Constraint, ConstraintTypeEnum, Problem
@@ -1543,32 +1545,93 @@ def test_step_posteriors_mixed_atemporal_draws_raise() -> None:
         stationary_step_posteriors(explicit, policies)
 
 
+def _nondominated(values: list[dict[str, float]], maximize: dict[str, bool]) -> list[dict[str, float]]:
+    """The objective vectors in `values` that no other one in it dominates."""
+    signed = np.array([[-value[s] if m else value[s] for s, m in maximize.items()] for value in values])
+    keep = [not any((other <= row + 1e-12).all() and (other < row - 1e-12).any() for other in signed) for row in signed]
+    return [value for value, kept in zip(values, keep, strict=True) if kept]
+
+
 @pytest.mark.parametrize("name", list(_SMALL_DIAGRAMS))
 def test_payoff_table_matches_brute_force(name: str) -> None:
-    """The ideal and nadir match the payoff table of the best enumerated deterministic policy per objective."""
+    """The ideal is the best deterministic policy; the nadir lies between the status quo and the worst efficient one.
+
+    Each weighted-sum optimum can be taken at a deterministic policy that no other one dominates.
+    """
     diagram = _SMALL_DIAGRAMS[name]()
     flat = flatten_stationary_step(diagram)
     values = [
         evaluate_stationary_policy(diagram, policies).objectives
         for _, _, policies in _deterministic_combinations(diagram, flat)
     ]
-    rows = {
-        symbol: (max if maximize else min)(values, key=lambda value, symbol=symbol: value[symbol])
-        for symbol, maximize in flat.maximize.items()
-    }
+    efficient = _nondominated(values, flat.maximize)
+    status_quo = evaluate_stationary_policy(diagram, {}).objectives
     ideal, nadir = stationary_payoff_table(diagram)
     for symbol, maximize in flat.maximize.items():
-        assert ideal[symbol] == pytest.approx(rows[symbol][symbol], abs=1e-10)
-        worst = (min if maximize else max)(row[symbol] for row in rows.values())
-        assert nadir[symbol] == pytest.approx(worst, abs=1e-10)
-        assert (ideal[symbol] >= nadir[symbol]) if maximize else (ideal[symbol] <= nadir[symbol])
+        sign = -1.0 if maximize else 1.0
+        best = (max if maximize else min)(value[symbol] for value in values)
+        assert ideal[symbol] == pytest.approx(best, abs=1e-10)
+        worst = max(sign * value[symbol] for value in [*efficient, status_quo])
+        assert sign * status_quo[symbol] - 1e-10 <= sign * nadir[symbol] <= worst + 1e-10
+        assert sign * ideal[symbol] <= sign * nadir[symbol]
 
+
+@pytest.mark.parametrize("name", [*_SMALL_DIAGRAMS, "per_step_mirror_renewal"])
+def test_status_quo_lp_variables(name: str) -> None:
+    """The status-quo policies evaluate to the status quo, and their LP variables satisfy the LP and match it."""
+    diagram = _per_step_mirror_diagram(renewal=True) if name == "per_step_mirror_renewal" else _SMALL_DIAGRAMS[name]()
+    status_quo = evaluate_stationary_policy(diagram, {}).objectives
+    policies = status_quo_policies(diagram)
+    _, index_map = compile_stationary_lp(diagram)
+    variables = stationary_lp_variables(diagram, index_map, policies)
+    flat = flatten_stationary_step(diagram)
+    gamma = flat.discount
+
+    for symbol, value in evaluate_stationary_policy(diagram, policies).objectives.items():
+        assert value == pytest.approx(status_quo[symbol], abs=1e-12)
+    for symbol, value in status_quo.items():
+        lp_value = sum(
+            float(flat_branch.objective_coefficients[symbol] @ np.asarray(variables[branch.y_symbols[-1]]))
+            for branch, flat_branch in zip(index_map.branches, flat.branches, strict=True)
+        )
+        assert lp_value == pytest.approx(value, abs=1e-12)
+    for branch, flat_branch in zip(index_map.branches, flat.branches, strict=True):
+        x, w = np.asarray(variables[branch.x_symbol]), np.asarray(variables[branch.y_symbols[-1]])
+        arrivals = variables[branch.nu_symbol] if branch.nu_symbol else (1 - gamma) * variables[branch.m_symbol]
+        np.testing.assert_allclose(x, gamma * (flat_branch.kernel @ w) + arrivals * flat.mu0, atol=1e-12)
+        if branch.delta_symbol:
+            assert variables[branch.delta_symbol] == pytest.approx(float(flat_branch.renewal @ w), abs=1e-12)
+    if index_map.inflow_symbol:
+        inflow = sum(variables[b.nu_symbol] for b in index_map.branches)
+        renewed = sum(variables[b.delta_symbol] for b in index_map.branches)
+        assert inflow - gamma * renewed == pytest.approx(1 - gamma, abs=1e-12)
+    else:
+        assert sum(variables[b.m_symbol] for b in index_map.branches) == pytest.approx(1.0, abs=1e-12)
+
+
+def test_status_quo_policies_reject_unobserved_parents() -> None:
+    """A decision whose CPT depends on a node outside its information set has no status-quo policy."""
+    diagram = _SMALL_DIAGRAMS["chain"]()
+    decision = next(d for d in diagram.decisions if diagram.network.potentials[d.symbol].variables[1:])
+    blind = decision.model_copy(update={"information_set": []})
+    decisions = [blind if d.symbol == decision.symbol else d for d in diagram.decisions]
+    with pytest.raises(ValueError, match="outside its information set"):
+        status_quo_policies(diagram.model_copy(update={"decisions": decisions}))
+
+
+_CI_FEASIBILITY_TOLERANCE = {"cvxpy": 1e-10, "gurobipy": 1e-9}
+"""The tightest feasibility tolerances, without which the near-zero optima and their read-back policies miss VI."""
 
 _CI_SOLVER_OPTIONS = {
-    "cvxpy": {"primal_feasibility_tolerance": 1e-10, "dual_feasibility_tolerance": 1e-10},
-    "gurobipy": {"FeasibilityTol": 1e-9, "OptimalityTol": 1e-9},
+    "cvxpy": {
+        "primal_feasibility_tolerance": _CI_FEASIBILITY_TOLERANCE["cvxpy"],
+        "dual_feasibility_tolerance": _CI_FEASIBILITY_TOLERANCE["cvxpy"],
+    },
+    "gurobipy": {
+        "FeasibilityTol": _CI_FEASIBILITY_TOLERANCE["gurobipy"],
+        "OptimalityTol": _CI_FEASIBILITY_TOLERANCE["gurobipy"],
+    },
 }
-"""The tightest tolerances, without which the near-zero optima and their read-back policies miss VI."""
 
 
 @pytest.fixture(scope="module")
@@ -1607,21 +1670,27 @@ def test_ci_healthcare_lp_matches_value_iteration(
 ) -> None:
     """On ci-healthcare, the LP optimum equals VI and the read-back policies evaluate to it.
 
-    The LP is too large for gurobipy's size-limited license. For near-zero optima, the LP-vs-VI
-    check effectively runs at its 1e-9 absolute tolerance. The read-back value can miss the LP's
-    because flow-constraint residuals at the solver's feasibility tolerance let the LP occupation
-    differ from the read-back policies' exact one, by up to about residual times max utility
-    (measured on cost: Gurobi 9.5e-9, HiGHS 1.4e-9). 2e-8 absolute is an empirical margin over these.
+    The LP is too large for gurobipy's size-limited license. Absolute tolerances scale with the
+    objective's largest utility, since flow-constraint residuals at the solver's feasibility
+    tolerance shift the LP value by up to about residual times max utility. For near-zero optima,
+    the LP-vs-VI check effectively runs at 1e-9 times max utility. The read-back value can miss the
+    LP's because those residuals let the LP occupation differ from the read-back policies' exact
+    one. The solvers apply their feasibility tolerance to the scaled LP, so unscaled residuals can
+    exceed it; 100 times the tolerance times max utility is the margin (measured on
+    dissatisfaction with HiGHS: 4.7e-9, against a margin of 2e-8).
     """
     diagram, flat = ci_diagram
     problem, index_map = ci_lp
+    objective = next(o for o in diagram.objectives if o.symbol == objective_symbol)
+    max_utility = float(np.abs(np.array(objective.utility.values)).max())
     results = _solve(problem, objective_symbol, solver, _CI_SOLVER_OPTIONS[solver])
     value = results.optimal_objectives[objective_symbol]
-    assert value == pytest.approx(stationary_value_iteration(flat, objective_symbol)[0], rel=1e-6, abs=1e-9)
+    vi_value = stationary_value_iteration(flat, objective_symbol)[0]
+    assert value == pytest.approx(vi_value, rel=1e-6, abs=1e-9 * max_utility)
 
     policies = read_randomised_policy(index_map, results.optimal_variables)
     evaluation = evaluate_stationary_policy(diagram, policies).objectives[objective_symbol]
-    assert evaluation == pytest.approx(value, rel=1e-6, abs=2e-8)
+    assert evaluation == pytest.approx(value, rel=1e-6, abs=100 * _CI_FEASIBILITY_TOLERANCE[solver] * max_utility)
 
 
 @pytest.mark.slow

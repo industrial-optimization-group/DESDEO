@@ -109,12 +109,13 @@
 				>
 					<Table.Cell class="font-medium" title={row.node.description}>{row.node.label}</Table.Cell>
 					<Table.Cell>
+						{@const kindStyle = NODE_KIND_STYLE[row.node.previous_of ? 'decision' : row.node.kind]}
 						<Badge
 							variant="outline"
-							style="border-color: {NODE_KIND_STYLE[row.node.kind]
-								.colorVar}; color: {NODE_KIND_STYLE[row.node.kind].colorVar};"
+							class={row.node.previous_of ? 'border-dashed' : ''}
+							style="border-color: {kindStyle.colorVar}; color: {kindStyle.colorVar};"
 						>
-							{NODE_KIND_STYLE[row.node.kind].label}
+							{row.node.previous_of ? 'Previous decision' : kindStyle.label}
 						</Badge>
 					</Table.Cell>
 					<Table.Cell class="text-right tabular-nums">{row.parents}</Table.Cell>

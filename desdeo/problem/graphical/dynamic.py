@@ -407,6 +407,7 @@ class StationaryDiagram(BaseModel):
             DecisionNode(
                 symbol=symbol,
                 states=variables[symbol].labels,
+                state_descriptions=variables[symbol].state_descriptions,
                 information_set=network.potentials[symbol].variables[1:]
                 if information_set is None
                 else information_set,

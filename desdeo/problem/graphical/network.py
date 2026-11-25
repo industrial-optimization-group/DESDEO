@@ -11,7 +11,7 @@ from itertools import product
 from typing import Self
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 def kahn_topological_order(
@@ -85,6 +85,8 @@ class DiscreteVariable(BaseModel):
     """Which pyAgrum `DiscreteVariable` subclass this mirrors."""
     labels: list[str]
     """Domain labels in state-index order. Always present, regardless of `kind`."""
+    state_descriptions: list[str] = Field(default_factory=list)
+    """Optional longer description of each state, in `labels` order; empty for none."""
     lower_bound: int | None = None
     """`kind == range` only: the range's inclusive lower bound."""
     upper_bound: int | None = None
@@ -95,6 +97,13 @@ class DiscreteVariable(BaseModel):
     """`kind == discretized` only: the bin edges (`len(labels) == len(ticks) - 1`)."""
     numerical_values: list[float] | None = None
     """`kind == numerical` only: the explicit, ordered domain."""
+
+    @model_validator(mode="after")
+    def _check_state_descriptions(self) -> Self:
+        if self.state_descriptions and len(self.state_descriptions) != len(self.labels):
+            msg = f"Variable '{self.name}': state_descriptions doesn't match the number of labels."
+            raise ValueError(msg)
+        return self
 
     @model_validator(mode="after")
     def _check_kind_fields(self) -> Self:

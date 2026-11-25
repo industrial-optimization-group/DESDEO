@@ -97,6 +97,7 @@ from .utils import (
     copy_problem_metadata,
     determine_unstated_constraint_properties,
     find_graphical_metadata,
+    find_starting_solution,
     find_stationary_metadata,
     get_solver_results_at,
     graphical_outcome_distributions,
@@ -525,6 +526,28 @@ def solve_solutions(
     )
 
 
+def _starting_result(
+    problem_id: int,
+    problem: Problem,
+    db_session: Session,
+    *,
+    starting_point: dict[str, float] | None,
+    scalarization_options: dict | None,
+    solver: type | None,
+    solver_options: BaseModel | dict | None,
+) -> SolverResults:
+    """The problem's stored starting solution if no `starting_point` is given, else `generate_starting_point`."""
+    if starting_point is None and (stored := find_starting_solution(problem_id, db_session)) is not None:
+        return stored
+    return generate_starting_point(
+        problem=problem,
+        reference_point=starting_point,
+        scalarization_options=scalarization_options,
+        solver=solver,
+        solver_options=solver_options,
+    )
+
+
 @router.post("/initialize")
 def initialize(
     request: CumulusInitializationRequest,
@@ -598,9 +621,11 @@ def initialize(
     else:
         starting_point = None
 
-    start_result = generate_starting_point(
-        problem=problem,
-        reference_point=starting_point,
+    start_result = _starting_result(
+        problem_db.id,
+        problem,
+        db_session,
+        starting_point=starting_point,
         scalarization_options=request.scalarization_options,
         solver=solver,
         solver_options=solver_options,

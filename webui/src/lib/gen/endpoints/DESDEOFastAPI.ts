@@ -2905,6 +2905,8 @@ export interface StructureNode {
 	kind: StructureNodeKind;
 	states?: string[] | null;
 	description?: string | null;
+	state_descriptions?: string[] | null;
+	previous_of?: string | null;
 }
 
 /**

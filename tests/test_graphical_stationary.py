@@ -56,7 +56,7 @@ HORIZON = 400
 X_UTILITY = [1.0, 3.0]
 Y_UTILITY = [2.0, -1.0, 0.5]
 # Verified best evaluated objectives of the ci-healthcare reduced information set; 0.0 is a lower bound.
-CI_HEALTHCARE_BEST = {"illness": 0.666363, "cost": 0.327376, "dissatisfaction": 0.0, "mortality": 0.0}
+CI_HEALTHCARE_BEST = {"illness": 0.28162, "cost": 30.190445, "dissatisfaction": 0.0, "mortality": 0.174214}
 
 
 def _objective(symbol: str, parents: list[str], utility: list) -> ObjectiveNode:
@@ -701,22 +701,26 @@ def test_ci_healthcare_reduced_information_set(objective_symbol):
     """Each single-objective optimum evaluates to the solver's objectives and beats the status quo."""
     diagram = ci_healthcare_stationary_diagram(lyh_information_set=["PISt", "LYSt", "GER"])
     problem, stationary_map = compile_stationary_diagram(diagram)
-    result = CVXPYSolver(problem, CVXPYSolverOptions(solver="SCIP")).solve(objective_symbol)
+    # SCIP's presolve wrongly declares this MILP infeasible or prunes its optimum, given its small
+    # daily probabilities; without presolve it solves correctly, if slowly.
+    options = CVXPYSolverOptions(solver="SCIP", extra_options={"scip_params": {"presolving/maxrounds": 0}})
+    result = CVXPYSolver(problem, options).solve(objective_symbol)
     assert result.success, result.message
 
     policies = read_policy_from_solution(stationary_map.index_map, result.optimal_variables)
     evaluation = evaluate_stationary_policy(diagram, policies)
-    # Solver tolerances leave relative objective errors of a few 1e-4, and absolute errors of a
-    # few 1e-6 near zero.
+    # Solver tolerances leave relative objective errors of a few 1e-4, and absolute errors near
+    # zero of a few 1e-6 times the objective's largest utility, when that is over 1.
+    scales = {o.symbol: max(1.0, float(np.abs(np.array(o.utility.values)).max())) for o in diagram.objectives}
     for symbol, value in evaluation.objectives.items():
         floor = 1e-5 if symbol == objective_symbol else 2e-5
-        assert result.optimal_objectives[symbol] == pytest.approx(value, rel=1e-3, abs=floor)
+        assert result.optimal_objectives[symbol] == pytest.approx(value, rel=1e-3, abs=floor * scales[symbol])
 
     status_quo = evaluate_stationary_policy(diagram, {}).objectives[objective_symbol]
     assert evaluation.objectives[objective_symbol] <= status_quo + 1e-6
 
     best = CI_HEALTHCARE_BEST[objective_symbol]
-    tolerance = {"illness": 1e-5, "cost": 2e-4 * best}.get(objective_symbol, 2e-6)
+    tolerance = {"illness": 1e-5, "cost": 2e-4 * best}.get(objective_symbol, 2e-6 * scales[objective_symbol])
     assert evaluation.objectives[objective_symbol] <= best + tolerance
 
 

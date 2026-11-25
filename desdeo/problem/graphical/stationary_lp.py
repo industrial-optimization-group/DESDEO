@@ -573,29 +573,108 @@ def stationary_value_iteration(
     return float(sign * best_value), policies
 
 
-def stationary_payoff_table(diagram: StationaryDiagram) -> tuple[dict[str, float], dict[str, float]]:
-    """The ideal and nadir from the payoff table of the full-observation optima.
+_AUGMENTED = "__augmented"
+"""The symbol of `stationary_payoff_table`'s weighted-sum objective in a `FlattenedStep`."""
 
-    Each objective's `stationary_value_iteration` policies are evaluated on every objective with
-    `evaluate_stationary_policy`, giving one row per objective.
+
+def _augmented_step(flat: FlattenedStep, weights: dict[str, float]) -> FlattenedStep:
+    """`flat` with the minimised objective `_AUGMENTED`, the `weights`-weighted sum of its objectives."""
+    branches = [
+        branch.model_copy(
+            update={
+                "objective_coefficients": {
+                    **branch.objective_coefficients,
+                    _AUGMENTED: sum(
+                        weight * branch.objective_coefficients[symbol] for symbol, weight in weights.items()
+                    ),
+                }
+            }
+        )
+        for branch in flat.branches
+    ]
+    return flat.model_copy(update={"branches": branches, "maximize": {**flat.maximize, _AUGMENTED: False}})
+
+
+def status_quo_policies(diagram: StationaryDiagram) -> dict[str, RandomisedPolicy]:
+    """Each decision's status-quo CPT as a `RandomisedPolicy` over the decision's information set.
+
+    Raises:
+        ValueError: a decision's CPT has a parent outside its information set.
+    """
+    cardinality = {variable.name: len(variable.labels) for variable in diagram.network.variables}
+    policies = {}
+    for decision in diagram.decisions:
+        potential = diagram.network.potentials[decision.symbol]
+        parents = potential.variables[1:]
+        unobserved = [parent for parent in parents if parent not in decision.information_set]
+        if unobserved:
+            msg = f"Decision '{decision.symbol}': its CPT depends on {unobserved}, outside its information set."
+            raise ValueError(msg)
+        information_set = decision.information_set
+        cpt = np.asarray(potential.values, dtype=float)
+        observed = [name for name in information_set if name in parents]
+        cpt = cpt.transpose([0, *(1 + parents.index(name) for name in observed)])
+        cpt = cpt.reshape([cpt.shape[0], *(cardinality[name] if name in parents else 1 for name in information_set)])
+        table = np.broadcast_to(cpt, [cpt.shape[0], *(cardinality[name] for name in information_set)])
+        rows = table.reshape(cpt.shape[0], -1).T
+        policies[decision.symbol] = RandomisedPolicy(
+            symbol=decision.symbol,
+            information_set=information_set,
+            states=decision.states,
+            probabilities=dict(enumerate(rows.tolist())),
+        )
+    return policies
+
+
+def stationary_payoff_table(
+    diagram: StationaryDiagram, *, steps: int = 4, augmentation: float = 1e-3
+) -> tuple[dict[str, float], dict[str, float]]:
+    """The ideal from the full-observation optima, and the nadir from weighted-sum optima and the status quo.
+
+    The ideal is each objective's `stationary_value_iteration` optimum. The LP's objective set is a
+    polytope, so every Pareto optimal point minimises some weighted sum of the objectives. The
+    nadir is each objective's worst value over the status-quo policies and the weighted-sum optima
+    for the weights on a simplex lattice of `steps` steps, each objective scaled by its range
+    between the ideal and its worst single-objective optimum. A zero weight is raised to
+    `augmentation`, so every optimum is Pareto optimal. All policies are evaluated with
+    `evaluate_stationary_policy`.
+
+    Args:
+        diagram: the stationary diagram.
+        steps: the lattice resolution; the weights are multiples of `1 / steps`.
+        augmentation: the weight given instead of zero.
 
     Returns:
-        tuple[dict[str, float], dict[str, float]]: objective symbol -> its value in its own row
-            (ideal), and its worst value over the rows (nadir), respecting `maximize`.
+        tuple[dict[str, float], dict[str, float]]: objective symbol -> its ideal, and -> its nadir,
+            respecting `maximize`.
 
     Raises:
         ValueError: `flatten_stationary_step` rejects the diagram.
     """
     flat = flatten_stationary_step(diagram)
-    rows = {
-        symbol: evaluate_stationary_policy(diagram, stationary_value_iteration(flat, symbol)[1]).objectives
-        for symbol in flat.maximize
-    }
-    ideal = {symbol: row[symbol] for symbol, row in rows.items()}
-    nadir = {
-        symbol: (min if maximize else max)(row[symbol] for row in rows.values())
-        for symbol, maximize in flat.maximize.items()
-    }
+    symbols = list(flat.maximize)
+    sign = {symbol: -1.0 if flat.maximize[symbol] else 1.0 for symbol in symbols}
+
+    def evaluate(step: FlattenedStep, symbol: str) -> dict[str, float]:
+        return evaluate_stationary_policy(diagram, stationary_value_iteration(step, symbol)[1]).objectives
+
+    optima = {symbol: evaluate(flat, symbol) for symbol in symbols}
+    ideal = {symbol: optima[symbol][symbol] for symbol in symbols}
+    scale = {}
+    for symbol in symbols:
+        spread = max(sign[symbol] * (row[symbol] - ideal[symbol]) for row in optima.values())
+        scale[symbol] = spread if spread > 0 else 1.0
+
+    rows = [evaluate_stationary_policy(diagram, {}).objectives]
+    for counts in itertools.product(range(steps + 1), repeat=len(symbols)):
+        if sum(counts) != steps:
+            continue
+        weights = {
+            symbol: max(count / steps, augmentation) * sign[symbol] / scale[symbol]
+            for symbol, count in zip(symbols, counts, strict=True)
+        }
+        rows.append(evaluate(_augmented_step(flat, weights), _AUGMENTED))
+    nadir = {symbol: (min if flat.maximize[symbol] else max)(row[symbol] for row in rows) for symbol in symbols}
     return ideal, nadir
 
 
@@ -1084,3 +1163,103 @@ def read_randomised_policy(
             symbol=atemporal.symbol, information_set=[], states=atemporal.states, probabilities={0: marginal.tolist()}
         )
     return policies
+
+
+def stationary_lp_variables(
+    diagram: StationaryDiagram, index_map: StationaryLPIndexMap, policies: dict[str, RandomisedPolicy]
+) -> dict[str, float | list[float]]:
+    """The variable values of `compile_stationary_lp`'s problem under `policies`.
+
+    Under fixed policies, each branch's occupation solves its flow constraint: with `Π_g` mapping
+    `x_g` to `w_g` through the policies, `x_g = c_g (I - gamma T_g Π_g)^-1 mu0`, where `c_g` is
+    `(1 - gamma) m_g`, or `nu_g` with renewal. The branch probabilities `q_g` are products of the
+    atemporal policies; `m_g = q_g`, or with renewal `nu_g = N q_g` with `N` from the inflow
+    constraint.
+
+    Args:
+        diagram: the diagram the problem was compiled from.
+        index_map: the problem's `StationaryLPIndexMap`.
+        policies: a `RandomisedPolicy` for each decision, as from `read_randomised_policy` or
+            `status_quo_policies`.
+
+    Returns:
+        dict[str, float | list[float]]: variable symbol -> value, as in `SolverResults.optimal_variables`.
+
+    With `atemporal="deterministic"`, the atemporal policies must be deterministic too.
+
+    Raises:
+        ValueError: the problem has binary branch choices and the atemporal policies are randomised.
+    """
+    flat = flatten_stationary_step(diagram)
+    gamma = flat.discount
+    n_states = prod(flat.state_cardinalities)
+    n_actions = [len(decision.states) for decision in index_map.decisions]
+    tables = [
+        np.array(
+            [
+                policies[decision.symbol].probabilities[key]
+                for key in range(len(policies[decision.symbol].probabilities))
+            ]
+        )
+        for decision in index_map.decisions
+    ]
+    q = np.array(
+        [
+            prod(policies[symbol].probabilities[0][value] for symbol, value in branch.atemporal.items())
+            for branch in index_map.branches
+        ]
+    )
+    if any(branch.z_symbol is not None for branch in index_map.branches) and np.count_nonzero(q) > 1:
+        msg = "The problem's atemporal decisions are deterministic, but the atemporal policies are randomised."
+        raise ValueError(msg)
+    renewing = index_map.inflow_symbol is not None
+
+    occupations = []  # per branch: (operators, x per unit of c_g, renewal per unit of c_g)
+    for lp_branch, flat_branch, q_g in zip(index_map.branches, flat.branches, q, strict=True):
+        operators = []
+        previous_size = n_states
+        for level, (table, actions) in enumerate(zip(tables, n_actions, strict=True)):
+            parents = np.asarray(lp_branch.parents[level])
+            rows = len(parents)
+            probabilities = table[_information_keys(index_map, lp_branch, level)]
+            operators.append(
+                sp.csr_array(
+                    (probabilities.reshape(-1), (np.arange(rows * actions), np.repeat(parents, actions))),
+                    shape=(rows * actions, previous_size),
+                )
+            )
+            previous_size = rows * actions
+        if q_g == 0:
+            occupations.append((operators, np.zeros(n_states), 0.0))
+            continue
+        policy = reduce(lambda inner, outer: outer @ inner, operators)
+        system = sp.identity(n_states, format="csc") - gamma * (flat_branch.kernel @ policy).tocsc()
+        x = spla.spsolve(system, flat.mu0)
+        renewed = float(flat_branch.renewal @ (policy @ x)) if renewing else 0.0
+        occupations.append((operators, x, renewed))
+
+    if renewing:
+        total = (1 - gamma) / (
+            1 - gamma * sum(q_g * renewed for q_g, (_, _, renewed) in zip(q, occupations, strict=True))
+        )
+        scales = total * q
+    else:
+        scales = (1 - gamma) * q
+
+    variables: dict[str, float | list[float]] = {}
+    for lp_branch, q_g, scale_g, (operators, x, renewed) in zip(
+        index_map.branches, q, scales, occupations, strict=True
+    ):
+        if renewing:
+            variables[lp_branch.nu_symbol] = float(scale_g)
+            variables[lp_branch.delta_symbol] = float(scale_g * renewed)
+            if lp_branch.z_symbol is not None:
+                variables[lp_branch.z_symbol] = 1.0 if q_g > 0 else 0.0
+        else:
+            variables[lp_branch.m_symbol] = float(q_g)
+        y = scale_g * x
+        variables[lp_branch.x_symbol] = y.tolist()
+        for symbol, operator in zip(lp_branch.y_symbols, operators, strict=True):
+            y = operator @ y
+            variables[symbol] = y.tolist()
+    return variables

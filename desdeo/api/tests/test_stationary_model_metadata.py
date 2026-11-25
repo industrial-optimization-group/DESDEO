@@ -9,7 +9,12 @@ from sqlmodel import Session
 
 from desdeo.api.models import ProblemDB
 from desdeo.api.routers import utils
-from desdeo.api.routers.utils import copy_problem_metadata, find_stationary_metadata, load_problem
+from desdeo.api.routers.utils import (
+    copy_problem_metadata,
+    find_starting_solution,
+    find_stationary_metadata,
+    load_problem,
+)
 from desdeo.api.utils.stationary import add_stationary_lp_problem
 from desdeo.problem import Problem
 from desdeo.problem.graphical import (
@@ -18,6 +23,7 @@ from desdeo.problem.graphical import (
     StationaryDiagram,
     StationaryLPIndexMap,
     compile_stationary_lp,
+    evaluate_stationary_policy,
     full_observation_information_set,
     stationary_payoff_table,
 )
@@ -139,6 +145,31 @@ def test_copy_problem_metadata_copies_stationary(session_and_user: dict):
     assert copied is not None
     assert copied.id != original.id
     assert (copied.diagram_json, copied.index_map_json) == (original.diagram_json, original.index_map_json)
+    # A copy may be modified, so the original's starting solution isn't copied.
+    assert find_starting_solution(copy_db.id, session) is None
+
+
+def test_status_quo_starting_solution(session_and_user: dict):
+    """The stored starting solution is the status quo, unless `status_quo_start` is off."""
+    session: Session = session_and_user["session"]
+    start = find_starting_solution(_add(session_and_user).id, session)
+    assert start is not None
+    assert start.success
+    assert start.optimal_objectives == pytest.approx(evaluate_stationary_policy(_diagram(), {}).objectives, abs=1e-12)
+
+    assert find_starting_solution(_add(session_and_user, status_quo_start=False).id, session) is None
+
+
+@pytest.mark.cvxpy
+def test_cumulus_starts_from_status_quo(client: TestClient, session_and_user: dict):
+    """CUMULUS initialization without a starting point starts from the stored status quo."""
+    problem_db = _add(session_and_user, solver="cvxpy")
+    token = login(client)
+
+    resp = post_json(client, "/method/cumulus/get-or-initialize", {"problem_id": problem_db.id}, token)
+    assert resp.status_code == 200, resp.text
+    current = resp.json()["current_solutions"][0]["objective_values"]
+    assert current == pytest.approx(evaluate_stationary_policy(_diagram(), {}).objectives, abs=1e-12)
 
 
 def test_load_problem_cache(session_and_user: dict):

@@ -22,6 +22,7 @@ from desdeo.problem.graphical import (
     read_randomised_policy,
     stationary_step_posteriors,
 )
+from desdeo.problem.testproblems import ci_healthcare_lp_diagram
 from desdeo.tools import CVXPYSolver, CVXPYSolverOptions, SolverResults
 from tests.fixtures import decision_chain_2tbn_network
 
@@ -144,6 +145,18 @@ def test_structure(client: TestClient, session_and_user: dict):
             assert (parent, decision.symbol) in edges
     for parent in ["Dt", "Yt", "Et"]:
         assert (parent, "util_c") in edges
+    assert all(node["previous_of"] is None for node in nodes.values())
+
+
+def test_structure_marks_previous_decisions():
+    """A slice-0 node whose next-step value is a decision is marked as that decision's previous value."""
+    diagram = ci_healthcare_lp_diagram()
+    nodes = {node.id: node for node in graphical_router._stationary_structure(diagram).nodes}
+
+    assert {node.id: node.previous_of for node in nodes.values() if node.previous_of} == {"LYH0": "LYHt"}
+    assert nodes["LYH0"].kind == "chance"
+    assert nodes["LYH0"].label == f"{nodes['LYHt'].label}, previous step"
+    assert nodes["LYH0"].states == nodes["LYHt"].states
 
 
 def test_whatif_status_quo(client: TestClient, session_and_user: dict):

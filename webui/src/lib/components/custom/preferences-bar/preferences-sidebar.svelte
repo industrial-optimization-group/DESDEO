@@ -19,7 +19,6 @@
 	} from '$lib/helpers/index.js';
 	import { PREFERENCE_TYPES } from '$lib/constants/index.js';
 
-
 	interface Props {
 		preferenceTypes: PreferenceValue[];
 		problem: ProblemInfo;
@@ -78,11 +77,12 @@
 		footerExtra
 	}: Props = $props();
 
-
 	// Validate that preference_types only contains valid values
-	const valid_preference_types = $derived(preferenceTypes.filter((type) =>
-		Object.values(PREFERENCE_TYPES).includes(type as PreferenceValue)
-	));
+	const valid_preference_types = $derived(
+		preferenceTypes.filter((type) =>
+			Object.values(PREFERENCE_TYPES).includes(type as PreferenceValue)
+		)
+	);
 
 	$effect(() => {
 		if (valid_preference_types.length !== preferenceTypes.length) {
@@ -102,7 +102,7 @@
 	let internal_objective_values = $state<number[]>([]);
 
 	let displayAccuracy = $derived((idx: number) => {
-		const list = getDisplayAccuracy(problem)
+		const list = getDisplayAccuracy(problem);
 		return list[idx];
 	});
 
@@ -200,7 +200,6 @@
 		const tooltip = objective.description || objective.name;
 		return objective.unit ? `${tooltip} (${objective.unit})` : tooltip;
 	}
-
 </script>
 
 <Sidebar.Root
@@ -255,10 +254,7 @@
 			{#each problem.objectives as objective, idx}
 				{#if objective.ideal != null && objective.nadir != null}
 					<div class="mb-4 flex flex-col gap-2">
-						<div
-							class="text-sm font-semibold text-gray-700"
-							title={getObjectiveTitle(objective)}
-						>
+						<div class="text-sm font-semibold text-gray-700" title={getObjectiveTitle(objective)}>
 							{objective.name} ({objective.maximize ? 'max' : 'min'})
 						</div>
 						<div class="flex flex-row items-start">
@@ -337,7 +333,7 @@
 									barColor={COLOR_PALETTE[idx % COLOR_PALETTE.length]}
 									direction={objective.maximize ? 'max' : 'min'}
 									options={{
-										decimalPrecision: 2,
+										decimalPrecision: displayAccuracy(idx),
 										showPreviousValue: false,
 										aspectRatio: 'aspect-[11/2]'
 									}}
@@ -384,7 +380,7 @@
 									barColor={COLOR_PALETTE[idx % COLOR_PALETTE.length]}
 									direction={objective.maximize ? 'max' : 'min'}
 									options={{
-										decimalPrecision: 2,
+										decimalPrecision: displayAccuracy(idx),
 										showPreviousValue: false,
 										aspectRatio: 'aspect-[11/2]'
 									}}

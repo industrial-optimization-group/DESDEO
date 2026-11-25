@@ -54,6 +54,8 @@ class DecisionNode(BaseModel):
     """Optional descriptive name, for UI/visualisation. Mirrors `Objective.name`'s role."""
     states: list[str]
     """The decision's alternatives, in state-index order."""
+    state_descriptions: list[str] = Field(default_factory=list)
+    """Optional longer description of each state, in `states` order; empty for none."""
     information_set: list[str] = Field(default_factory=list)
     """Chance-node names and/or decision symbols observed before this decision is taken."""
 
@@ -64,6 +66,9 @@ class DecisionNode(BaseModel):
             raise ValueError(msg)
         if len(set(self.states)) != len(self.states):
             msg = f"Decision '{self.symbol}' has duplicate states: {self.states}."
+            raise ValueError(msg)
+        if self.state_descriptions and len(self.state_descriptions) != len(self.states):
+            msg = f"Decision '{self.symbol}': state_descriptions doesn't match the number of states."
             raise ValueError(msg)
         if self.symbol in self.information_set:
             msg = f"Decision '{self.symbol}' cannot include itself in its own information set."

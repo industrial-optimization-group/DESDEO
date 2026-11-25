@@ -421,6 +421,25 @@ class StationaryModelMetaData(SQLModel, table=True):
     metadata_instance: "ProblemMetaDataDB" = Relationship(back_populates="stationary_model_metadata")
 
 
+class StartingSolutionMetaData(SQLModel, table=True):
+    """A stored starting solution, which CUMULUS starts from when its initialization gives no starting point.
+
+    Not copied to modified copies of the problem, where it may be infeasible.
+    """
+
+    id: int | None = Field(primary_key=True, default=None)
+    metadata_id: int | None = Field(foreign_key="problemmetadatadb.id", default=None)
+
+    metadata_type: str = "starting_solution_metadata"
+
+    name: str = Field(description="A short name of the solution, e.g. 'Status quo'.")
+    solver_results: dict[str, Any] = Field(
+        sa_column=Column(JSON), description="The solution as a `SolverResults.model_dump()`."
+    )
+
+    metadata_instance: "ProblemMetaDataDB" = Relationship(back_populates="starting_solution_metadata")
+
+
 class StationaryModelMetaDataPublic(SQLModel):
     """Response model for `StationaryModelMetaData`, without the diagram and index map."""
 
@@ -489,6 +508,9 @@ class ProblemMetaDataDB(SQLModel, table=True):
     stationary_model_metadata: list[StationaryModelMetaData] = Relationship(
         back_populates="metadata_instance", cascade_delete=True
     )
+    starting_solution_metadata: list[StartingSolutionMetaData] = Relationship(
+        back_populates="metadata_instance", cascade_delete=True
+    )
     problem: ProblemDB = Relationship(back_populates="problem_metadata")
 
     @property
@@ -502,6 +524,7 @@ class ProblemMetaDataDB(SQLModel, table=True):
         | SolutionDescriptionMetaData
         | GraphicalModelMetaData
         | StationaryModelMetaData
+        | StartingSolutionMetaData
     ]:
         """Return all metadata in one list."""
         return (
@@ -512,6 +535,7 @@ class ProblemMetaDataDB(SQLModel, table=True):
             + (self.solution_description_metadata or [])
             + (self.graphical_model_metadata or [])
             + (self.stationary_model_metadata or [])
+            + (self.starting_solution_metadata or [])
         )
 
 

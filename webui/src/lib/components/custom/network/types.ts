@@ -17,6 +17,12 @@ export interface NetworkNodeModel {
 	 *  than a state space. */
 	states?: string[];
 	description?: string;
+	/** Longer description of each state, aligned with `states`. Snake case, as in the backend's
+	 *  `StructureNode`, which this model takes unmapped. */
+	state_descriptions?: string[] | null;
+	/** For a stationary diagram's slice-0 node that is a decision's previous-step value, that
+	 *  decision's id. Snake case, as `state_descriptions`. */
+	previous_of?: string | null;
 }
 
 export interface NetworkEdgeModel {

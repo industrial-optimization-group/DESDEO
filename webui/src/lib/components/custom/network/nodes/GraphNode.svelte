@@ -21,7 +21,8 @@
 	// `NodeProps.type` is typed `any` by xyflow; the cast is what NETWORK_NODE_TYPES (./index.ts)
 	// guarantees is safe -- every kind this component is registered under is a `NetworkNodeKind`.
 	let kind = $derived(props.type as NetworkNodeKind);
-	let style = $derived(NODE_KIND_STYLE[kind]);
+	// A decision's previous-step value keeps its own kind's behaviour but looks like the decision.
+	let style = $derived(NODE_KIND_STYLE[nodeData.previousOf ? 'decision' : kind]);
 	let Icon = $derived(style.icon);
 
 	// `delta[i]` is posterior[i] minus the ghost baseline; `dominant` is the largest change worth
@@ -82,6 +83,12 @@
 		return `hover:bg-primary/70 h-full flex-1 cursor-pointer transition-colors ${tone}`;
 	}
 
+	/** A state's tooltip heading: its label, plus its description when the node has one. */
+	function stateHeading(state: string, index: number): string {
+		const description = nodeData.stateDescriptions?.[index];
+		return description ? `${state} — ${description}` : state;
+	}
+
 	/** Tooltip text for one state the followed solution may choose. */
 	function solutionTitle(state: string, prob: number, tier: SolutionTier): string {
 		return tier === 'certain'
@@ -123,6 +130,7 @@
 	class="network-node group relative isolate flex min-h-14 min-w-28 flex-col items-center justify-center gap-1 py-2 transition-opacity"
 	class:bg-card={!hexagon}
 	class:border-2={!hexagon}
+	class:border-dashed={!!nodeData.previousOf}
 	class:shadow-sm={!hexagon}
 	class:px-3={!hexagon}
 	class:px-6={hexagon}
@@ -177,7 +185,10 @@
 
 	<div class="flex items-center gap-1.5">
 		<Icon class="size-3.5 shrink-0" />
-		<span class="text-foreground max-w-40 truncate text-xs font-medium" title={nodeData.label}>
+		<span
+			class="text-foreground max-w-40 truncate text-xs font-medium"
+			title={nodeData.description ? `${nodeData.label}: ${nodeData.description}` : nodeData.label}
+		>
 			{nodeData.label}
 		</span>
 	</div>
@@ -222,8 +233,12 @@
 						disabled={!nodeData.editable}
 						class={expandedChipClass(pinned, nodeData.editable, tier)}
 						title={tier
-							? solutionTitle(state, nodeData.solutionPosterior?.[index] ?? 0, tier)
-							: stateTitle(state, prob, ghost)}
+							? solutionTitle(
+									stateHeading(state, index),
+									nodeData.solutionPosterior?.[index] ?? 0,
+									tier
+								)
+							: stateTitle(stateHeading(state, index), prob, ghost)}
 						onclick={(event) => handleStateClick(event, state)}
 					>
 						{#if ghost != null}
@@ -261,7 +276,7 @@
 							class={posteriorBarClass(pinned, nodeData.editable)}
 							style:width="{Math.round(prob * 100)}%"
 							style:transition-duration="{BAR_TRANSITION_MS}ms"
-							title={stateTitle(state, prob, ghost)}
+							title={stateTitle(stateHeading(state, index), prob, ghost)}
 							onclick={(event) => handleStateClick(event, state)}
 						></button>
 					{/each}
@@ -277,7 +292,7 @@
 							<span
 								class="border-muted-foreground/40 h-full border-r last:border-r-0"
 								style:width="{Math.round(ghostProb * 100)}%"
-								title={state}
+								title={stateHeading(state, index)}
 							></span>
 						{/each}
 					</div>
@@ -293,8 +308,12 @@
 						type="button"
 						class={segmentClass(pinned, tier, !!nodeData.solutionPosterior)}
 						title={tier
-							? solutionTitle(state, nodeData.solutionPosterior?.[index] ?? 0, tier)
-							: state}
+							? solutionTitle(
+									stateHeading(state, index),
+									nodeData.solutionPosterior?.[index] ?? 0,
+									tier
+								)
+							: stateHeading(state, index)}
 						onclick={(event) => handleStateClick(event, state)}
 					></button>
 				{/each}

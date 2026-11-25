@@ -112,6 +112,11 @@ class StructureNode(BaseModel):
     """Chance and decision nodes' state labels; `None` for objectives."""
     description: str | None = None
     """Chance nodes' `DiscreteVariable.description`; `None` if empty or for other node kinds."""
+    state_descriptions: list[str] | None = None
+    """Longer description of each state, in `states` order; `None` if the node has none."""
+    previous_of: str | None = None
+    """For a stationary 2TBN's slice-0 node that is a slice-t decision's value in the previous step,
+    that decision's symbol; otherwise `None`."""
     slice: Literal["slice0", "slicet", "atemporal"] | None = None
     """A stationary 2TBN node's time slice, from `classify_2tbn`; `None` for single-slice diagrams and objectives."""
 
@@ -387,6 +392,7 @@ def get_structure(
                 kind="chance",
                 states=variable.labels,
                 description=variable.description or None,
+                state_descriptions=variable.state_descriptions or None,
             )
         )
     for parent, child in network.arcs:
@@ -401,7 +407,11 @@ def get_structure(
         # `validate_against` already rejects decision symbols that collide with chance nodes.
         nodes.append(
             StructureNode(
-                id=decision.symbol, label=decision.name or decision.symbol, kind="decision", states=decision.states
+                id=decision.symbol,
+                label=decision.name or decision.symbol,
+                kind="decision",
+                states=decision.states,
+                state_descriptions=decision.state_descriptions or None,
             )
         )
         for parent in decision.information_set:
@@ -1062,7 +1072,22 @@ def _stationary_structure(diagram: StationaryDiagram) -> StructureResponse:
         decision = decisions.get(variable.name)
         if decision is not None:
             node = StructureNode(
-                id=decision.symbol, label=decision.name or decision.symbol, kind="decision", states=decision.states
+                id=decision.symbol,
+                label=decision.name or decision.symbol,
+                kind="decision",
+                states=decision.states,
+                state_descriptions=decision.state_descriptions or None,
+            )
+        elif (previous_of := decisions.get(structure.next_of.get(variable.name, ""))) is not None:
+            # The next step's value of this state node is the decision itself.
+            node = StructureNode(
+                id=variable.name,
+                label=f"{previous_of.name or previous_of.symbol}, previous step",
+                kind="chance",
+                states=variable.labels,
+                description=f"The decision {previous_of.symbol} of the previous step",
+                state_descriptions=variable.state_descriptions or None,
+                previous_of=previous_of.symbol,
             )
         else:
             node = StructureNode(
@@ -1071,6 +1096,7 @@ def _stationary_structure(diagram: StationaryDiagram) -> StructureResponse:
                 kind="chance",
                 states=variable.labels,
                 description=variable.description or None,
+                state_descriptions=variable.state_descriptions or None,
             )
         nodes.append(node.model_copy(update={"slice": slices[variable.name]}))
 

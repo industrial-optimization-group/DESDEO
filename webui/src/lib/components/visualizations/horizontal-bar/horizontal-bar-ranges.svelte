@@ -100,7 +100,10 @@
 		// --- Draw lower bound marker (draggable) ---
 		const dragLower = d3.drag<SVGCircleElement, unknown>().on('drag', function (event) {
 			let px = Math.max(x(axisRanges[0]), Math.min(x(upperBound), event.x));
-			const newLower = roundToDecimal(x.invert(px), options.decimalPrecision);
+			const newLower = Math.max(
+				axisRanges[0],
+				roundToDecimal(x.invert(px), options.decimalPrecision)
+			);
 			if (newLower > upperBound) return;
 			lowerBound = Math.min(newLower, upperBound);
 			d3.select(this).attr('cx', x(lowerBound));
@@ -131,7 +134,10 @@
 		// --- Draw upper bound marker (draggable) ---
 		const dragUpper = d3.drag<SVGCircleElement, unknown>().on('drag', function (event) {
 			let px = Math.max(x(lowerBound), Math.min(x(axisRanges[1]), event.x));
-			const newUpper = roundToDecimal(x.invert(px), options.decimalPrecision);
+			const newUpper = Math.min(
+				axisRanges[1],
+				roundToDecimal(x.invert(px), options.decimalPrecision)
+			);
 			if (newUpper < lowerBound) return;
 			upperBound = Math.max(newUpper, lowerBound);
 			d3.select(this).attr('cx', x(upperBound));
@@ -176,7 +182,7 @@
 		resizeObserver.disconnect();
 	});
 
-	$: axisRanges, lowerBound, upperBound, barColor, direction, width, height, options, drawChart();
+	$: (axisRanges, lowerBound, upperBound, barColor, direction, width, height, options, drawChart());
 </script>
 
 <div class={options.aspectRatio} bind:this={container} style="width: 100%; height: 100%;">
