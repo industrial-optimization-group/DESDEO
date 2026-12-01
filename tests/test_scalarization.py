@@ -964,28 +964,30 @@ def test_nimbus_sf_nondiff_solve():
 @pytest.mark.nimbus
 @pytest.mark.slow
 def test_stom_sf_nondiff_solve():
-    """Test that the non-differentiable variant of STOM works."""
-    n_variables = 3
-    n_objectives = 3
-    problem = dtlz2(n_variables, n_objectives)
+    """Test that the non-differentiable variant of STOM finds its optimum.
+
+    On the DTLZ2 front (f_1^2 + f_2^2 + f_3^2 = 1, ideal 0), STOM's optimum is the point where all
+    f_i / z_i are equal, i.e., the reference point scaled onto the front: z / ||z||.
+    """
+    problem = dtlz2(3, 3)
 
     rp = {"f_1": 0.2, "f_2": 0.5, "f_3": 0.7}
 
     problem_w_sf, target = add_stom_sf_nondiff(problem, "target", rp)
 
-    solver_options = NevergradGenericOptions(budget=250, num_workers=1, optimizer="NGOpt", seed=67)
+    # a budget of 250 lands up to 0.1 away from the optimum, depending on the hash seed
+    solver_options = NevergradGenericOptions(budget=1000, num_workers=1, optimizer="NGOpt", seed=67)
 
-    solver = NevergradGenericSolver(problem_w_sf, solver_options)
-
-    result = solver.solve(target)
+    result = NevergradGenericSolver(problem_w_sf, solver_options).solve(target)
 
     assert result.success
 
-    xs = result.optimal_variables
-    assert result.success
-    # atol is crap here as well
-    assert all(np.isclose(xs[f"x_{i}"], 0.5, atol=1e-1) for i in range(n_objectives, n_variables + 1))
-    assert np.isclose(sum(result.optimal_objectives[obj.symbol] ** 2 for obj in problem.objectives), 1.0, atol=1e-1)
+    z = np.array([rp[obj.symbol] for obj in problem.objectives])
+    optimum = z / np.linalg.norm(z)
+    found = np.array([result.optimal_objectives[obj.symbol] for obj in problem.objectives])
+
+    npt.assert_allclose(found, optimum, atol=0.02)
+    npt.assert_allclose(np.sum(found**2), 1.0, atol=0.05)  # on the Pareto front
 
     # f_1 should be the lowest value
     assert result.optimal_objectives["f_1"] < result.optimal_objectives["f_2"]
@@ -996,10 +998,12 @@ def test_stom_sf_nondiff_solve():
 @pytest.mark.nimbus
 @pytest.mark.slow
 def test_guess_sf_nondiff_solve():
-    """Test that the non-differentiable variant of GUESS works."""
-    n_variables = 3
-    n_objectives = 3
-    problem = dtlz2(n_variables, n_objectives)
+    """Test that the non-differentiable variant of GUESS finds its optimum.
+
+    On the DTLZ2 front (f_1^2 + f_2^2 + f_3^2 = 1, nadir 1), GUESS's optimum is where the line from the
+    nadir point through the reference point, f = 1 - t (1 - z), meets the front.
+    """
+    problem = dtlz2(3, 3)
 
     rp = {"f_1": 0.6, "f_2": 0.2, "f_3": 0.7}
 
@@ -1007,17 +1011,18 @@ def test_guess_sf_nondiff_solve():
 
     solver_options = NevergradGenericOptions(budget=250, num_workers=1, optimizer="NGOpt", seed=67)
 
-    solver = NevergradGenericSolver(problem_w_sf, solver_options)
-
-    result = solver.solve(target)
+    result = NevergradGenericSolver(problem_w_sf, solver_options).solve(target)
 
     assert result.success
 
-    xs = result.optimal_variables
-    assert result.success
-    # atol is crap here as well
-    assert all(np.isclose(xs[f"x_{i}"], 0.5, atol=1e-1) for i in range(n_objectives, n_variables + 1))
-    assert np.isclose(sum(result.optimal_objectives[obj.symbol] ** 2 for obj in problem.objectives), 1.0, atol=1e-1)
+    # ||1 - t d||^2 = 1 with d = 1 - z; the smaller root is where the line first meets the front
+    d = 1 - np.array([rp[obj.symbol] for obj in problem.objectives])
+    t = (d.sum() - np.sqrt(d.sum() ** 2 - 2 * (d @ d))) / (d @ d)
+    optimum = 1 - t * d
+    found = np.array([result.optimal_objectives[obj.symbol] for obj in problem.objectives])
+
+    npt.assert_allclose(found, optimum, atol=0.02)
+    npt.assert_allclose(np.sum(found**2), 1.0, atol=0.05)  # on the Pareto front
 
     # f_2 should be the lowest value
     assert result.optimal_objectives["f_2"] < result.optimal_objectives["f_1"]
