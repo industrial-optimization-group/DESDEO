@@ -11,6 +11,7 @@ from desdeo.problem import (
     PolarsEvaluator,
     Problem,
     SimulatorEvaluator,
+    SympyEvaluator,
     Variable,
     VariableTypeEnum,
 )
@@ -890,56 +891,73 @@ def test_achievement_sf_diff():
 @pytest.mark.nimbus
 @pytest.mark.slow
 def test_nimbus_sf_nondiff_solve():
-    """Check that the non-differentiable NIMBUS scalarization finds Pareto optimal solutions."""
-    n_variables = 3
-    n_objectives = 3
-    problem = dtlz2(n_variables, n_objectives)
+    """Check that the non-differentiable NIMBUS scalarization leads to the solution the classification asks for.
 
-    weights = {"f_1": 0.1, "f_2": 0.1, "f_3": 0.8}
-    problem_w_sum, t_sum = add_weighted_sums(problem, "target", weights)
+    DTLZ2 (3 variables, 3 objectives) has the Pareto front f_1^2 + f_2^2 + f_3^2 = 1, reached when x_3 = 0.5.
+    Starting from a known Pareto optimal point, f_1 and f_2 are to improve and f_3 may worsen up to 0.9. The
+    scalarization then has a unique optimum on the front: f_3 = 0.9 and f_1 = f_2 = sqrt((1 - 0.9^2) / 2).
 
-    solver_options = NevergradGenericOptions(budget=500, num_workers=1, optimizer="NGOpt", seed=67)
+    The classifications are chosen so that the optimum is unique. If, e.g., only f_2 is to improve and the others
+    may change freely, any x_3 attains f_2 = 0, and where a stochastic solver ends up depends on its path.
+    """
+    problem = dtlz2(3, 3)
 
-    solver = NevergradGenericSolver(problem_w_sum, solver_options)
+    # Pareto optimal current point at x = (0.5, 0.5, 0.5)
+    current_xs = {"x_1": 0.5, "x_2": 0.5, "x_3": 0.5}
+    current = {"f_1": 0.5, "f_2": 0.5, "f_3": np.sqrt(2) / 2}
 
-    results = solver.solve(t_sum)
-    assert results.success
-
-    xs = results.optimal_variables
-    # quite high atol to keep budget and time to compute low
-    assert all(np.isclose(xs[f"x_{i}"], 0.5, atol=1e-1) for i in range(n_objectives, n_variables + 1))
-    assert np.isclose(sum(results.optimal_objectives[obj.symbol] ** 2 for obj in problem.objectives), 1.0, atol=1e-1)
-
-    initial_solution = results.optimal_objectives
-
-    # improve f_2, let others change freely
-    classifications = {"f_1": ("0", None), "f_2": ("<", None), "f_3": ("0", None)}
+    reservation_f_3 = 0.9
+    classifications = {"f_1": ("<", None), "f_2": ("<", None), "f_3": (">=", reservation_f_3)}
 
     problem_w_sf, sf_target = add_nimbus_sf_nondiff(
-        problem, "target", classifications=classifications, current_objective_vector=initial_solution
+        problem, "target", classifications=classifications, current_objective_vector=current
     )
 
-    assert len(problem_w_sf.constraints) == 1
+    # one constraint per objective to improve, and one for the reservation level
+    assert len(problem_w_sf.constraints) == 3
 
-    solver_options = NevergradGenericOptions(budget=500, num_workers=1, optimizer="NGOpt", seed=67)
+    # the exact optimum of the scalarization
+    opt_f_12 = np.sqrt((1 - reservation_f_3**2) / 2)
+    optimum = {"f_1": opt_f_12, "f_2": opt_f_12, "f_3": reservation_f_3}
+    optimum_xs = {"x_1": 2 / np.pi * np.arcsin(reservation_f_3), "x_2": 0.5, "x_3": 0.5}
 
-    solver = NevergradGenericSolver(problem_w_sf, solver_options)
+    # check the formulation without a solver: the current point and the optimum are feasible,
+    # and the optimum has a lower scalarization value than the current point
+    evaluator = SympyEvaluator(problem_w_sf)
+    for xs, fs in ((current_xs, current), (optimum_xs, optimum)):
+        values = evaluator.evaluate(xs)
+        for obj in problem.objectives:
+            npt.assert_allclose(values[obj.symbol], fs[obj.symbol], atol=1e-9)
+        for con in problem_w_sf.constraints:
+            assert values[con.symbol] <= 1e-9
 
-    results = solver.solve(sf_target)
+    assert evaluator.evaluate_target(optimum_xs, sf_target) < evaluator.evaluate_target(current_xs, sf_target)
 
-    xs = results.optimal_variables
+    # a point that improves f_1 and f_2 but worsens f_3 past its reservation level is infeasible
+    past_reservation = evaluator.evaluate({"x_1": 0.9, "x_2": 0.5, "x_3": 0.5})
+    assert past_reservation["f_3"] > reservation_f_3
+    assert any(past_reservation[con.symbol] > 0 for con in problem_w_sf.constraints)
+
+    # solve with a stochastic solver; a budget of 2000 gets close to the optimum
+    solver_options = NevergradGenericOptions(budget=2000, num_workers=1, optimizer="NGOpt", seed=67)
+    results = NevergradGenericSolver(problem_w_sf, solver_options).solve(sf_target)
+
     assert results.success
-    # atol is crap here as well
-    assert all(np.isclose(xs[f"x_{i}"], 0.5, atol=1e-1) for i in range(n_objectives, n_variables + 1))
-    assert np.isclose(sum(results.optimal_objectives[obj.symbol] ** 2 for obj in problem.objectives), 1.0, atol=1e-1)
 
-    # solution is feasible
-    for c in (r := results.constraint_values):
-        assert r[c] <= 0
+    # feasible: f_1 and f_2 are no worse than currently, f_3 within its reservation level
+    for con, value in results.constraint_values.items():
+        assert value <= 1e-6, f"constraint {con} violated: {value}"
 
-    second_solution = results.optimal_objectives
+    found = results.optimal_objectives
 
-    assert initial_solution["f_2"] > second_solution["f_2"]  # f_2 must have improved
+    # f_1 and f_2 improved clearly
+    assert found["f_1"] < current["f_1"] - 0.1
+    assert found["f_2"] < current["f_2"] - 0.1
+
+    # close to the exact optimum, and so close to the Pareto front
+    for obj in problem.objectives:
+        npt.assert_allclose(found[obj.symbol], optimum[obj.symbol], atol=0.05)
+    npt.assert_allclose(sum(found[obj.symbol] ** 2 for obj in problem.objectives), 1.0, atol=0.05)
 
 
 @pytest.mark.scalarization
