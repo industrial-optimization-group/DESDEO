@@ -60,6 +60,11 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "@sveltejs/adapter-auto"
         update-types: ["version-update:semver-major"]
+      # compute-engine 0.174.0 and later need Node >= 26.13, but CI
+      # (.github/workflows/webui_tests.yaml) and webui/Dockerfile use Node 24.
+      # Remove this when both move to Node 26.
+      - dependency-name: "@cortex-js/compute-engine"
+        versions: [">= 0.174.0"]
 
   # GitHub Actions used in .github/workflows.
   - package-ecosystem: "github-actions"
