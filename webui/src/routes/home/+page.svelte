@@ -6,7 +6,7 @@
 	import main_image from '$lib/assets/main.jpg';
 	import { superForm } from 'sveltekit-superforms';
 	import LoadingSpinner from '$lib/components/custom/notifications/loading-spinner.svelte';
-	import { zod4 } from 'sveltekit-superforms/adapters';
+	import { zod as zod4 } from 'sveltekit-superforms/adapters/zod4';
 	import { loginSchema } from './loginSchema';
 
 

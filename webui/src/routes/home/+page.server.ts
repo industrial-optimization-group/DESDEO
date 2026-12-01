@@ -1,5 +1,5 @@
 import { fail, superValidate } from "sveltekit-superforms";
-import { zod4 } from "sveltekit-superforms/adapters";
+import { zod as zod4 } from "sveltekit-superforms/adapters/zod4";
 import { loginLoginPost } from "$lib/gen/endpoints/DESDEOFastAPI";
 import type { BodyLoginLoginPost } from '$lib/gen/endpoints/DESDEOFastAPI';
 import { redirect, type Actions } from "@sveltejs/kit";
