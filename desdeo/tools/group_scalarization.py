@@ -751,7 +751,7 @@ def add_group_nimbus(  # noqa: C901
                     # not relevant for this group scalarization
                     pass
 
-                case ">=":
+                case (">=", _):
                     con_expr = f"{_symbol}_min - {bounds[_symbol]} "
                     constraints.append(
                         Constraint(
@@ -1775,7 +1775,7 @@ def add_group_nimbus_diff(  # noqa: C901
                 case ("=", _):
                     # not relevant for this group scalarization
                     pass
-                case ">=":
+                case (">=", _):
                     con_expr = f"{_symbol}_min - {bounds[_symbol]}"
                     constraints.append(
                         Constraint(
