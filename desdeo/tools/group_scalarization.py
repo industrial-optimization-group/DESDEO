@@ -769,9 +769,10 @@ def add_group_nimbus(  # noqa: C901
                     pass
                 case (c, _):
                     msg = (
-                        f"Warning! The classification {c} was supplied, but it is not supported."
-                        "Must be one of ['<', '<=', '0', '=', '>=']"
+                        f"The classification {c!r} was supplied for {_symbol}, but it is not supported. "
+                        "Must be one of ['<', '<=', '0', '=', '>=']."
                     )
+                    raise ScalarizationError(msg)
     max_expr = f"Max({','.join(max_args)})"
 
     # form the augmentation term
@@ -1034,10 +1035,10 @@ def add_group_nimbus_compromise(
                     )
             case _:
                 msg = (
-                    f"Warning! The classification {group_classification[_symbol]} was "
-                    "supplied, but it is not supported. "
-                    "Must be one of ['improve', 'worsen', 'conflict']"
+                    f"The classification {group_classification[_symbol]!r} was supplied for {_symbol}, "
+                    "but it is not supported. Must be one of ['improve', 'worsen', 'conflict']."
                 )
+                raise ScalarizationError(msg)
     max_expr = f"Max({','.join(max_args)})"
 
     # form the augmentation term
@@ -1325,10 +1326,10 @@ def add_group_nimbus_compromise_diff(
                     )
             case _:
                 msg = (
-                    f"Warning! The classification {group_classification[_symbol]} was "
-                    "supplied, but it is not supported."
-                    "Must be one of ['improve', 'worsen', 'conflict']"
+                    f"The classification {group_classification[_symbol]!r} was supplied for {_symbol}, "
+                    "but it is not supported. Must be one of ['improve', 'worsen', 'conflict']."
                 )
+                raise ScalarizationError(msg)
 
     # form the augmentation term
     aug_expr = " + ".join([f"({weights[obj.symbol]} * {obj.symbol}_min)" for obj in problem.objectives])
@@ -1549,9 +1550,10 @@ def add_group_nimbus_sf(  # noqa: C901
                     pass
                 case (c, _):
                     msg = (
-                        f"Warning! The classification {c} was supplied, but it is not supported."
-                        "Must be one of ['<', '<=', '0', '=', '>=']"
+                        f"The classification {c!r} was supplied for {_symbol}, but it is not supported. "
+                        "Must be one of ['<', '<=', '0', '=', '>=']."
                     )
+                    raise ScalarizationError(msg)
     max_expr = f"Max({','.join(max_args)})"
 
     # form the augmentation term
@@ -1793,9 +1795,10 @@ def add_group_nimbus_diff(  # noqa: C901
                     pass
                 case (c, _):
                     msg = (
-                        f"Warning! The classification {c} was supplied, but it is not supported."
-                        "Must be one of ['<', '<=', '0', '=', '>=']"
+                        f"The classification {c!r} was supplied for {_symbol}, but it is not supported. "
+                        "Must be one of ['<', '<=', '0', '=', '>=']."
                     )
+                    raise ScalarizationError(msg)
 
     # form the augmentation term
     aug_exprs = []

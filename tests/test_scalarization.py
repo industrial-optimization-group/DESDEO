@@ -39,7 +39,10 @@ from desdeo.tools.group_scalarization import (
     add_group_guess_agg_diff,
     add_group_guess_diff,
     add_group_nimbus,
+    add_group_nimbus_compromise,
+    add_group_nimbus_compromise_diff,
     add_group_nimbus_diff,
+    add_group_nimbus_sf,
     add_group_scenario_sf_diff,
     add_group_scenario_sf_nondiff,
     add_group_stom,
@@ -1343,6 +1346,47 @@ def test_add_group_nimbus_diff():
     result = PyomoBonminSolver(problem_w_group_sf).solve(group_sf)
 
     _check_group_nimbus_result(problem, problem_w_group_sf, result, agg_bounds, optimum)
+
+
+_TYPO_CLASSIFICATIONS = {"f_1": ("<", None), "f_2": ("0", None), "f_3": (">", 0.85)}
+_TYPO_GROUP_CLASSIFICATION = {"f_1": ("improve", [0.3]), "f_2": ("improve", [0.4]), "f_3": ("worse", [0.85])}
+
+
+@pytest.mark.scalarization
+@pytest.mark.parametrize(
+    "add_sf",
+    [
+        lambda p, cur: add_nimbus_sf_diff(p, "sf", _TYPO_CLASSIFICATIONS, cur),
+        lambda p, cur: add_nimbus_sf_nondiff(p, "sf", _TYPO_CLASSIFICATIONS, cur),
+        lambda p, cur: add_group_nimbus(p, "sf", [_TYPO_CLASSIFICATIONS], cur, {"f_1": 1.0, "f_2": 1.0, "f_3": 0.85}),
+        lambda p, cur: add_group_nimbus_diff(
+            p, "sf", [_TYPO_CLASSIFICATIONS], cur, {"f_1": 1.0, "f_2": 1.0, "f_3": 0.85}
+        ),
+        lambda p, cur: add_group_nimbus_sf(p, "sf", [_TYPO_CLASSIFICATIONS], cur),
+        lambda p, cur: add_group_nimbus_compromise(p, "sf", _TYPO_GROUP_CLASSIFICATION, cur),
+        lambda p, cur: add_group_nimbus_compromise_diff(p, "sf", _TYPO_GROUP_CLASSIFICATION, cur),
+    ],
+    ids=[
+        "nimbus_sf_diff",
+        "nimbus_sf_nondiff",
+        "group_nimbus",
+        "group_nimbus_diff",
+        "group_nimbus_sf",
+        "group_nimbus_compromise",
+        "group_nimbus_compromise_diff",
+    ],
+)
+def test_nimbus_unsupported_classification_raises(add_sf):
+    """Test that the NIMBUS scalarizations reject an unsupported classification instead of ignoring it.
+
+    The classification for f_3 has a typo ('>' instead of '>=', 'worse' instead of 'worsen'). Silently skipping it
+    would drop the decision maker's bound on f_3.
+    """
+    problem = dtlz2(3, 3)
+    current = {"f_1": 0.5, "f_2": 0.5, "f_3": np.sqrt(2) / 2}
+
+    with pytest.raises(ScalarizationError, match="f_3"):
+        add_sf(problem, current)
 
 
 @pytest.mark.scalarization
