@@ -143,10 +143,12 @@ def create_scipy_object_constraints(problem: Problem, evaluator: PolarsEvaluator
     Returns:
         list[NonlinearConstraint]: a list of scipy's NonLinearConstraint objects.
     """
+    lb = [0.0 for _ in problem.constraints]
+    ub = [float("inf") if constraint.cons_type == ConstraintTypeEnum.LTE else 0.0 for constraint in problem.constraints]
     return NonlinearConstraint(
         fun=get_scipy_eval(problem, evaluator, "", eval_target=EvalTargetEnum.constraint),
-        lb=0,  # constraint value must be between 0 and inf, e.g., positive.
-        ub=float("inf"),  # since in scipy, a constraint is respected when its value is positive. See scipy_eval.
+        lb=lb,
+        ub=ub,
     )
 
 
@@ -212,7 +214,7 @@ def get_scipy_eval(
             # put the minus here because scipy expect positive constraints values when the constraint
             # is respected. But in DESDEO, we define constraints s.t., a negative value means the constraint
             # is recpected, therefore, it needs to be flipped here.
-            con_symbols = [constraint.symbol for constraint in problem.constraints]
+            con_symbols = [target] if target else [constraint.symbol for constraint in problem.constraints]
             res_dict = evaluator_df[con_symbols].to_dict(as_series=False)
 
             res = np.array([np.array(res_dict[symbol]) for symbol in con_symbols])
