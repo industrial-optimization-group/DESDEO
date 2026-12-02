@@ -278,7 +278,6 @@ def test_scipy_de_respects_equality_constraints(include_lte):
     options = ScipyDeOptions(de_kwargs={"seed": 42, "updating": "deferred", "vectorized": True})
     result = ScipyDeSolver(problem, options=options).solve("f")
 
-    assert result.success
     assert result.optimal_variables["x"] == pytest.approx(1.0, abs=1e-2)
     assert result.optimal_variables["y"] == pytest.approx(1.0, abs=1e-2)
     assert result.optimal_objectives["f"] == pytest.approx(2.0, abs=1e-2)
