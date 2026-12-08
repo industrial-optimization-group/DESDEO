@@ -2,9 +2,14 @@
 
 import pytest
 
-from desdeo.problem import Objective, Problem, ScalarizationFunction, Variable
+from desdeo.problem import Constraint, ConstraintTypeEnum, Objective, Problem, ScalarizationFunction, Variable
 from desdeo.problem.testproblems import binh_and_korn
-from desdeo.tools.scipy_solver_interfaces import ScipyDeSolver, ScipyMinimizeSolver, set_initial_guess
+from desdeo.tools.scipy_solver_interfaces import (
+    ScipyDeOptions,
+    ScipyDeSolver,
+    ScipyMinimizeSolver,
+    set_initial_guess,
+)
 
 
 @pytest.mark.scipy
@@ -212,3 +217,70 @@ def test_scipy_minimize_still_minimizes_when_maximize_is_false():
     assert result.optimal_variables["y"] == pytest.approx(0.0, abs=0.1), (
         f"Expected y ≈ 0.0 for a minimized objective, got {result.optimal_variables['y']}."
     )
+
+
+def _make_mixed_constraint_problem(*, include_lte: bool = True) -> Problem:
+    """Create a quadratic problem with an equality constraint and an optional inactive LTE constraint.
+
+    Minimizes x^2 + y^2 subject to x + y == 2 (EQ) and optionally x <= 3 (LTE).
+    Unique optimum is (x, y) = (1, 1) with f = 2, eq1 = 0, and ineq1 = -2 (inactive).
+    """
+    constraints = [
+        Constraint(name="eq1", symbol="eq1", cons_type=ConstraintTypeEnum.EQ, func="x + y - 2"),
+    ]
+    if include_lte:
+        constraints.append(Constraint(name="ineq1", symbol="ineq1", cons_type=ConstraintTypeEnum.LTE, func="x - 3"))
+    return Problem(
+        name="Mixed constraints test",
+        description="Quadratic objective with equality and inactive inequality constraints.",
+        variables=[
+            Variable(
+                name="x",
+                symbol="x",
+                variable_type="real",
+                lowerbound=-5.0,
+                upperbound=5.0,
+                initial_value=0.0,
+            ),
+            Variable(
+                name="y",
+                symbol="y",
+                variable_type="real",
+                lowerbound=-5.0,
+                upperbound=5.0,
+                initial_value=0.0,
+            ),
+        ],
+        objectives=[Objective(name="f", symbol="f", func="x**2 + y**2", maximize=False)],
+        constraints=constraints,
+    )
+
+
+@pytest.mark.scipy
+def test_scipy_minimize_mixed_eq_and_lte_constraints():
+    """ScipyMinimizeSolver should evaluate each constraint individually with its own type."""
+    problem = _make_mixed_constraint_problem(include_lte=True)
+    result = ScipyMinimizeSolver(problem).solve("f")
+
+    assert result.success
+    assert result.optimal_variables["x"] == pytest.approx(1.0, abs=1e-3)
+    assert result.optimal_variables["y"] == pytest.approx(1.0, abs=1e-3)
+    assert result.optimal_objectives["f"] == pytest.approx(2.0, abs=1e-3)
+    assert result.constraint_values["eq1"] == pytest.approx(0.0, abs=1e-3)
+    assert result.constraint_values["ineq1"] == pytest.approx(-2.0, abs=1e-3)
+
+
+@pytest.mark.scipy
+@pytest.mark.parametrize("include_lte", [True, False])
+def test_scipy_de_respects_equality_constraints(include_lte):
+    """ScipyDeSolver should enforce EQ constraints with lb=ub=0 and LTE constraints with lb=0, ub=inf."""
+    problem = _make_mixed_constraint_problem(include_lte=include_lte)
+    options = ScipyDeOptions(de_kwargs={"seed": 42, "updating": "deferred", "vectorized": True})
+    result = ScipyDeSolver(problem, options=options).solve("f")
+
+    assert result.optimal_variables["x"] == pytest.approx(1.0, abs=1e-2)
+    assert result.optimal_variables["y"] == pytest.approx(1.0, abs=1e-2)
+    assert result.optimal_objectives["f"] == pytest.approx(2.0, abs=1e-2)
+    assert result.constraint_values["eq1"] == pytest.approx(0.0, abs=1e-2)
+    if include_lte:
+        assert result.constraint_values["ineq1"] <= 1e-2
