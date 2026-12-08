@@ -1,8 +1,9 @@
 # Implemented methods and features
 
 This page gives an overview of what is currently implemented in DESDEO's
-core-logic, so you can quickly find the interactive methods, algorithms, and
-tools that are available and jump to the relevant guide and API reference.
+core-logic, so you can quickly find the interactive methods, evolutionary
+algorithms, and tools that are available and jump to the relevant guide and API
+reference.
 
 Each entry links to a how-to guide (where one exists) and to the corresponding
 section of the [API reference](../api/index.md).
@@ -14,6 +15,11 @@ section of the [API reference](../api/index.md).
     row here as part of the same contribution.
 
 ## Interactive methods
+
+Interactive methods involve a decision maker, who directs the solution process
+by expressing preferences iteratively (see the
+[primer](../tutorials/moo_primer.md)). The interactive methods in DESDEO are
+implemented in `desdeo.mcdm`.
 
 ### Scalarization-based (MCDM) methods
 
@@ -28,12 +34,26 @@ section of the [API reference](../api/index.md).
 | E-NAUTILUS | Computationally light NAUTILUS variant working from a precomputed set. | Ruiz, A. B., Sindhya, K., Miettinen, K., Ruiz, F., & Luque, M. (2015). E-NAUTILUS: A decision support system for complex multiobjective optimization problems based on the NAUTILUS method. European Journal of Operational Research, 246(1), 218-231. | [MCDM methods](../howtoguides/how_to_utilize_mcdm_methods.ipynb) | [mcdm](../api/desdeo_mcdm.md) |
 | Pareto Navigator | Interactive navigation over a polyhedral approximation of the Pareto front. | Eskelinen, P., et al. (2010). Pareto navigator for interactive nonlinear multiobjective optimization. OR Spectrum, 32, 211-227. | [Pareto Navigator](../howtoguides/pareto_navigator.md) | [mcdm](../api/desdeo_mcdm.md) |
 
-### Evolutionary (EMO) methods
+## Evolutionary multiobjective optimization (EMO) algorithms
 
-Evolutionary methods are configured through option helpers in
-`desdeo.emo.options.algorithms` and run with the templates in
-`desdeo.emo.methods.templates`. Mixed-integer variants are available for RVEA,
-NSGA-III, and IBEA.
+Evolutionary algorithms are not interactive methods by themselves: typically,
+they approximate the whole Pareto front (or a region of it) in a single run,
+after which a decision maker can choose from the solutions found (an *a
+posteriori* approach). For instance, the decomposition-based algorithms RVEA
+and NSGA-III can also take preference information (a reference point, preferred
+or non-preferred solutions, or preferred ranges) to focus the search on a
+region of interest; used this way, between iterations of an interactive
+process, they act as interactive evolutionary methods (see Hakanen, J., Chugh,
+T., Sindhya, K., Jin, Y., & Miettinen, K. (2016). Connections of reference
+vectors and different types of preference information in interactive
+multiobjective evolutionary algorithms. In 2016 IEEE Symposium Series on
+Computational Intelligence (SSCI), 1-8.
+https://doi.org/10.1109/SSCI.2016.7850220).
+
+Evolutionary algorithms are implemented in `desdeo.emo`. They are configured
+through option helpers in `desdeo.emo.options.algorithms` and run with the
+templates in `desdeo.emo.methods.templates`. Mixed-integer variants are
+available for RVEA, NSGA-III, and IBEA.
 
 | Algorithm | Description | Reference | Guide | API |
 | --- | --- | --- | --- | --- |
