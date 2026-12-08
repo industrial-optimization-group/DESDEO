@@ -4,7 +4,25 @@ This guide goes over on how to install DESDEO on your machine and start utilizin
 
 ## Requirements
 
-DESDEO requires at least Python version `3.12`. Ensure this version is available on your system.
+DESDEO's core-logic requires
+
+- Python, at least version `3.12`, and
+- the [third party optimizers](#third-party-optimizers) described below, for the
+  solvers that use them.
+
+The Python dependencies are installed automatically, as described in the
+following sections (they are listed in `pyproject.toml`).
+
+The web-API and the web-GUI (both work in progress) additionally require
+
+- the source code of DESDEO (a clone of the repository; `pip install desdeo`
+  installs only the core-logic),
+- the `web` dependency group (installed by `uv sync`, see [Installing
+  dependencies](#installing-dependencies)), and
+- for the web-GUI, [Node.js](https://nodejs.org/en/download) (version 24),
+  which includes `npm`.
+
+See [the web-API and web-GUI guide](./api_and_gui.md) for details.
 
 ### Third party optimizers
 
