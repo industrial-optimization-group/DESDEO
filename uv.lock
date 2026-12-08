@@ -936,7 +936,7 @@ all-dev = [
     { name = "python-markdown-math", specifier = ">=0.9" },
     { name = "python-multipart", specifier = ">=0.0.20" },
     { name = "ruff", specifier = ">=0.11" },
-    { name = "rust-just", specifier = ">=1.49.0" },
+    { name = "rust-just", specifier = ">=1.56.0" },
     { name = "scienceplots", specifier = ">=2.1.1" },
     { name = "seaborn", specifier = ">=0.13.0" },
     { name = "snakeviz", specifier = ">=2.2.0" },
@@ -954,7 +954,7 @@ dev = [
     { name = "pytest-testmon", specifier = ">=2.1.1" },
     { name = "pytest-xdist", specifier = ">=3.5.0" },
     { name = "ruff", specifier = ">=0.11" },
-    { name = "rust-just", specifier = ">=1.49.0" },
+    { name = "rust-just", specifier = ">=1.56.0" },
     { name = "snakeviz", specifier = ">=2.2.0" },
 ]
 docs = [

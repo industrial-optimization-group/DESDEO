@@ -27,9 +27,11 @@ suite, pre-commit hooks, docstring conventions, and building the documentation.
 4. Make your changes, keeping commits focused and well described.
 5. Run the test suite:
    ```bash
-   just test
+   uv run just test
    ```
-   Run `just --list` to see all available recipes.
+   Run `uv run just --list` to see all available recipes. With the virtual
+   environment activated, plain `just test` works as well. The recipes run
+   on Linux, macOS and Windows (in PowerShell).
 6. Push your branch and open a pull request against `master`.
 
 ## Reporting issues and getting help

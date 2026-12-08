@@ -5,21 +5,42 @@
 # (PyPI package: rust-just).
 #
 # Run "just --list" to see all available recipes.
+#
+# Recipes are single commands that run both in sh (Linux, macOS) and in
+# PowerShell (Windows), so keep sh-only syntax (`&&`, `VAR=value cmd`) out of
+# them: use the [working-directory] and [env] attributes instead.
+
+set windows-shell := ["powershell.exe", "-NoLogo", "-NoProfile", "-Command"]
 
 # Default recipe: list available recipes
 default:
     @just --list
 
-# Pytest configuration (can be overridden, e.g., `just test PYTEST_SKIP=""`)
+# Pytest configuration (can be overridden, e.g., `just PYTEST_SKIP="" test`)
+#
+# Tests run in parallel with at most TEST_WORKERS processes. Each worker takes
+# roughly 0.6-1.5 GB of memory, so the default of 4 keeps a run within about
+# 4-6 GB. Set the DESDEO_TEST_WORKERS environment variable to use more (or
+# fewer) workers, e.g., `DESDEO_TEST_WORKERS=8 just test`.
 
-PYTEST := "pytest -n auto"
-PYTEST_SKIP := '-m "not fixme"'
+TEST_WORKERS := env("DESDEO_TEST_WORKERS", "4")
+PYTEST := "pytest -n auto --maxprocesses " + TEST_WORKERS
+PYTEST_SKIP := '-m "not slow and not fixme"'
 PYTEST_OPTS := "--disable-warnings"
 TEST_API_PATH := "./desdeo/api/tests"
 
-# Run the typical tests, skipping tests marked to be skipped.
-test:
-    {{ PYTEST }} {{ PYTEST_SKIP }} {{ PYTEST_OPTS }}
+# Optionally, give test files or directories, e.g., `just test tests/test_ea.py`.
+# Run the typical tests, skipping slow tests and tests marked to be skipped.
+test *ARGS:
+    {{ PYTEST }} {{ PYTEST_SKIP }} {{ PYTEST_OPTS }} {{ ARGS }}
+
+# Run only the slow tests (heavy solver and benchmark tests).
+test-slow *ARGS:
+    {{ PYTEST }} -m "slow and not fixme" {{ PYTEST_OPTS }} {{ ARGS }}
+
+# Run the typical and the slow tests, as the CI does.
+test-full *ARGS:
+    {{ PYTEST }} -m "not fixme" {{ PYTEST_OPTS }} {{ ARGS }}
 
 # Run only the API tests.
 test-api:
@@ -35,16 +56,19 @@ test-all:
 # silently reruns the whole suite every time. Hence no PYTEST/PYTEST_SKIP here.
 # Instead, TESTMON_SKIP_FIXME makes the root conftest skip `fixme` tests (the
 # testmon-friendly equivalent of `-m "not fixme"`).
+[doc("Run only the tests affected by changes in the code (pytest-testmon).")]
+[env("TESTMON_SKIP_FIXME", "1")]
 test-changes:
-    TESTMON_SKIP_FIXME=1 pytest --testmon {{ PYTEST_OPTS }}
+    pytest --testmon {{ PYTEST_OPTS }}
 
 # Rerun the last failures only.
 test-failures:
     {{ PYTEST }} --lf {{ PYTEST_SKIP }} {{ PYTEST_OPTS }}
 
 # Run the web UI unit tests (vitest).
+[working-directory("webui")]
 test-webui:
-    cd webui && npx vitest run --config vitest.config.ts
+    npx vitest run --config vitest.config.ts
 
 # Run all tests (Python + WebUI).
 test-everything: test test-webui

@@ -62,7 +62,7 @@ dev = [
   "pytest-cov>=5.0.0",
   "snakeviz>=2.2.0",
   "pre-commit>=4.5.1",
-  "rust-just>=1.49.0",
+  "rust-just>=1.56.0",
 ]
 
 docs = [

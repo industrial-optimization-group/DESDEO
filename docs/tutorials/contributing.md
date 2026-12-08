@@ -227,8 +227,10 @@ $ .venv\Scripts\activate
 !!! Note
 
     `uv` will automatically use the `.venv/` environment for its own commands (such
-    as `uv run` and `uv sync`) even without activating it. Activating it is still
-    handy for running tools like `pytest` or `just` directly.
+    as `uv run` and `uv sync`) even without activating it. Tools installed in the
+    environment, such as `pytest` and `just`, are on the `PATH` only when the
+    environment is activated; otherwise, run them through `uv run` (e.g.,
+    `uv run just test`).
 
 Once the virtual environment is set up, we can install DESDEO together with all of
 its development dependencies
@@ -247,27 +249,29 @@ This might take a while. After `uv` is done installing, and there
 are no error messages, we should be able to run
 
 ```shell
-$ just test
+$ uv run just test
 ```
 
-which runs all the tests present in DESDEO. Not all of them
+which runs the tests of DESDEO (see [Running tests with just](#running-tests-with-just)
+for what is included). Not all of them
 will be passing, but a majority of them should. This should indicate
 to us now that DESDEO has been correctly installed, and our
 virtual environment is now setup correctly. Pytest and tests
 are discussed in more detail in the section [Testing](#testing).
 
 !!! tip
-Run `just --list` to see all available recipes.
+Run `uv run just --list` to see all available recipes. With the virtual
+environment activated, `uv run` can be left out.
 
-If `just` is not available on our system, we can run the
-equivalent pytest command directly:
+The recipes run on Linux, macOS, and Windows (in PowerShell). Instead of
+`just`, we can also run the equivalent pytest command directly:
 
 ```shell
-$ pytest -n auto -m "not fixme" --disable-warnings
+$ uv run pytest -n auto --maxprocesses 4 -m "not slow and not fixme" --disable-warnings
 ```
 
-This runs all tests in parallel, skipping those marked as `fixme`, and
-suppresses warnings. Some tests may not pass, which is normal.
+This runs the tests in parallel on at most four processes, skipping slow
+tests and those marked as `fixme`, and suppresses warnings.
 
 To exit the virtual environment, simply run
 
@@ -952,20 +956,41 @@ pytest is also a valuable resource to check out.
 
 The project includes a `justfile` with convenient recipes for running tests.
 `just` is included as a dev dependency (`rust-just`) and is available after
-running `uv sync`. Run `just --list` to see all available recipes.
+running `uv sync`, as `uv run just` (or as `just` in an activated virtual
+environment). Run `uv run just --list` to see all available recipes.
 
-| Recipe               | Pytest equivalent                                                     | Description                                                                |
-| -------------------- | --------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| `just test`          | `pytest -n auto -m "not fixme" --disable-warnings`                    | Run standard tests in parallel, skipping `fixme`-marked tests              |
-| `just test-api`      | `pytest -n auto -m "not fixme" --disable-warnings ./desdeo/api/tests` | Run only the web-API tests                                                 |
-| `just test-all`      | `pytest`                                                              | Run all tests, including slow and skipped ones                             |
-| `just test-changes`  | `pytest --testmon`                                                    | Run only tests affected by recent code changes (requires `pytest-testmon`) |
-| `just test-failures` | `pytest --lf -m "not fixme" --disable-warnings`                       | Re-run only the tests that failed in the last run                          |
+| Recipe               | Pytest equivalent (`-n auto --maxprocesses 4` and `--disable-warnings` omitted) | Description                                                                |
+| -------------------- | ------------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
+| `just test`          | `pytest -m "not slow and not fixme"`                                           | Run the standard tests, skipping slow and `fixme`-marked tests             |
+| `just test-slow`     | `pytest -m "slow and not fixme"`                                               | Run only the slow tests                                                    |
+| `just test-full`     | `pytest -m "not fixme"`                                                        | Run the standard and the slow tests, as the CI does                        |
+| `just test-api`      | `pytest -m "not slow and not fixme" ./desdeo/api/tests`                        | Run only the web-API tests                                                 |
+| `just test-all`      | `pytest`                                                                       | Run all tests, including `fixme`-marked ones                               |
+| `just test-changes`  | `pytest --testmon` (no parallel workers)                                       | Run only tests affected by recent code changes (requires `pytest-testmon`) |
+| `just test-failures` | `pytest --lf -m "not slow and not fixme"`                                      | Re-run only the tests that failed in the last run                          |
 
-!!! tip
-The `-n auto` flag runs tests in parallel using all available CPU cores
-(requires `pytest-xdist`, which is included in the dev dependencies). This
-significantly speeds up the test suite.
+`just test`, `just test-slow`, and `just test-full` also accept test files
+or directories, e.g., `uv run just test tests/test_ea.py`.
+
+!!! tip "Parallel tests and memory"
+    The tests run in parallel (requires `pytest-xdist`, which is included in
+    the dev dependencies) on at most four worker processes. Each worker takes
+    roughly 0.6-1.5 GB of memory. To use more or fewer workers, set the
+    environment variable `DESDEO_TEST_WORKERS`, e.g., on Linux and macOS
+
+    ```shell
+    $ DESDEO_TEST_WORKERS=8 uv run just test
+    ```
+
+    and on Windows (PowerShell)
+
+    ```powershell
+    $ $env:DESDEO_TEST_WORKERS = 8; uv run just test
+    ```
+
+    Tests that take long, e.g., because they solve large problems with
+    external solvers, are marked with `@pytest.mark.slow`; please mark new
+    tests like that too, so that `just test` stays quick.
 
 ### Documenting
 
