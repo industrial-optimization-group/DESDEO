@@ -6,7 +6,9 @@ hide:
 
 # Guides
 
-Guides are goal-oriented and are meant to direct users towards specific goals while utilizing DESDEO.
+Guides are goal-oriented: each one shows how to get a specific task done with DESDEO, such as installing it,
+defining a problem, or solving it with a given method. They assume you know what you want to do; to learn the
+concepts first, start with the [tutorials](../tutorials/index.md).
 
 ## General
 
@@ -32,8 +34,6 @@ Guides are goal-oriented and are meant to direct users towards specific goals wh
 
 ## Web-API and Web-GUI
 
-- **[Running the web-API and web-GUI](api_and_gui.md):** How to run the web-API and web-GUI
-- **[Solving problems with the web-GUI](webui_solving_problems.md):** How to locally set up a database and solve a problem using the web-GUI
-- **[Hosting on Kubernetes (old)](kubernetes.md):** How to host a DESDEO web application on Kubernetes
-- **[Deploying on OpenShift](deploying_on_openshift.md):** How to deploy DESDEO on OpenShift/Kubernetes (Rahti example)
-- **[Implementing method interfaces](implementing_method_interfaces.md):** How to implement new interactive method interfaces in the Web-GUI
+The guides for the web-API and the web-GUI, which are work in progress, are in
+the [Web-API (WIP)](../web_api/index.md) and [Web-GUI (WIP)](../web_gui/index.md)
+sections.

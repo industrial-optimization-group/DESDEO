@@ -7,10 +7,13 @@ hide:
 
 # Tutorials
 
-Tutorials offer learning oriented experiences.
+Tutorials are learning-oriented: they introduce the central concepts step by
+step, for readers who are new to the topic. To get a specific task done, see the
+[guides](../howtoguides/index.md) instead.
 
 - **[A primer on multiobjective optimization](moo_primer.md):** A tutorial on
 the central concepts and ideas to interactive multiobjective
 optimization
-- **[Contributing](contributing.md):** A tutorial on how to install and develop DESDEO for
-users who wish to contribute to the framework
+
+To contribute to DESDEO, see [Contributing](contributing.md), which covers
+setting up a development environment, testing, and documenting.

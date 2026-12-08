@@ -5,7 +5,8 @@ hide:
 ---
 # Explanation
 
-Explanations are understanding-oriented and are meant to help users understand how different aspects of the framework function.
+Explanations are understanding-oriented: they describe how different parts of DESDEO work and why, rather than how to
+get a specific task done (see the [guides](../howtoguides/index.md) for that).
 
 ## Core-logic
 
