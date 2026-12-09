@@ -39,7 +39,10 @@ from desdeo.tools.group_scalarization import (
     add_group_guess_agg_diff,
     add_group_guess_diff,
     add_group_nimbus,
+    add_group_nimbus_compromise,
+    add_group_nimbus_compromise_diff,
     add_group_nimbus_diff,
+    add_group_nimbus_sf,
     add_group_scenario_sf_diff,
     add_group_scenario_sf_nondiff,
     add_group_stom,
@@ -1275,82 +1278,115 @@ def test_add_group_guess_diff():
     assert result.optimal_objectives["f_3"] >= agg_aspirations["f_3"]
 
 
+def _group_nimbus_scenario():
+    """A two decision maker NIMBUS scenario on DTLZ2 (3 variables, 3 objectives) with a known optimum.
+
+    The current point is Pareto optimal (x = (0.5, 0.5, 0.5)). Both decision makers want to improve f_1
+    (and DM1 also f_2) and allow f_3 to worsen until 0.85. The group scalarization then minimizes
+    max(f_1, f_2) subject to f_3 <= 0.85, which on the front f_1^2 + f_2^2 + f_3^2 = 1 has the unique
+    optimum f_3 = 0.85, f_1 = f_2 = sqrt((1 - 0.85^2) / 2). Without the f_3 <= 0.85 constraints, the
+    optimum would be f_1 = f_2 = 0, f_3 = 1.
+    """
+    problem = dtlz2(3, 3)
+    current = {"f_1": 0.5, "f_2": 0.5, "f_3": np.sqrt(2) / 2}
+    classifications = [
+        {"f_1": ("<=", 0.3), "f_2": ("<", None), "f_3": (">=", 0.85)},
+        {"f_1": ("<", None), "f_2": ("0", None), "f_3": (">=", 0.85)},
+    ]
+    agg_bounds = {"f_1": 1.0, "f_2": 1.0, "f_3": 0.85}
+    opt_f_12 = np.sqrt((1 - 0.85**2) / 2)
+    optimum = {"f_1": opt_f_12, "f_2": opt_f_12, "f_3": 0.85}
+
+    return problem, current, classifications, agg_bounds, optimum
+
+
+def _check_group_nimbus_result(problem, problem_w_group_sf, result, agg_bounds, optimum):
+    """Check that the worsen-until constraints exist and hold, and that the optimum was found."""
+    # one worsen-until constraint per decision maker that classified f_3 as '>='
+    gte_constraints = sorted(c.symbol for c in problem_w_group_sf.constraints if c.symbol.endswith("_gte"))
+    assert gte_constraints == ["f_3_1_gte", "f_3_2_gte"]
+
+    assert result.success
+
+    for con, value in result.constraint_values.items():
+        assert value <= 1e-6, f"constraint {con} violated: {value}"
+
+    found = result.optimal_objectives
+    assert found["f_3"] <= agg_bounds["f_3"] + 1e-6
+
+    for obj in problem.objectives:
+        npt.assert_allclose(found[obj.symbol], optimum[obj.symbol], atol=0.02)
+
+
 @pytest.mark.scalarization
 @pytest.mark.group_scalarization
 @pytest.mark.slow
 def test_add_group_nimbus():
-    """Test that the multiple decision maker NIMBUS scalarization function works."""
-    n_variables = 3
-    n_objectives = 3
-    problem = dtlz2(n_variables, n_objectives)
-    current_obj_vector = {"f_1": 0.5, "f_2": 0.6, "f_3": 0.62}
-    rps = {
-        "DM1": {"f_1": 0.1, "f_2": 0.4, "f_3": 0.7},
-        "DM2": {"f_1": 0.1, "f_2": 1.0, "f_3": 0.4},
-        "DM3": {"f_1": 0.9, "f_2": 0.3, "f_3": 0.0},
-    }
-    classification_list = [
-        {"f_1": ("<=", 0.1), "f_2": ("<=", 0.4), "f_3": (">=", 0.7)},
-        {"f_1": ("<=", 0.1), "f_2": ("0", None), "f_3": ("<=", 0.4)},
-        {"f_1": (">=", 0.9), "f_2": ("<=", 0.3), "f_3": ("<", None)},
-    ]
-    rps = list(rps.values())
-    # max reservations
-    agg_bounds = {"f_1": 0.9, "f_2": 1.0, "f_3": 0.7}
+    """Test that the multiple decision maker NIMBUS scalarization respects the worsen-until bounds."""
+    problem, current, classifications, agg_bounds, optimum = _group_nimbus_scenario()
 
-    problem_w_group_sf, group_sf = add_group_nimbus(
-        problem, "group_sf", classification_list, current_obj_vector, agg_bounds
-    )
+    problem_w_group_sf, group_sf = add_group_nimbus(problem, "group_sf", classifications, current, agg_bounds)
 
-    solver_options = NevergradGenericOptions(budget=500, num_workers=1, optimizer="CMA")
-    solver_group_sf = NevergradGenericSolver(problem_w_group_sf, solver_options)
-    result = solver_group_sf.solve(group_sf)
-    assert result.success
+    # NGOpt with a budget of 2000 reaches the optimum; a budget of 1000 stops about 0.1 away from it
+    solver_options = NevergradGenericOptions(budget=2000, num_workers=1, optimizer="NGOpt", seed=67)
+    result = NevergradGenericSolver(problem_w_group_sf, solver_options).solve(group_sf)
 
-    # agg bounds should be respected
-    assert result.optimal_objectives["f_1"] < agg_bounds["f_2"]
-    assert result.optimal_objectives["f_2"] < agg_bounds["f_2"]
-    assert result.optimal_objectives["f_3"] < agg_bounds["f_3"]
+    _check_group_nimbus_result(problem, problem_w_group_sf, result, agg_bounds, optimum)
 
 
 @pytest.mark.scalarization
 @pytest.mark.group_scalarization
 @pytest.mark.slow
 def test_add_group_nimbus_diff():
-    """Test that the multiple decision maker NIMBUS scalarization function works."""
-    n_variables = 3
-    n_objectives = 3
-    problem = dtlz2(n_variables, n_objectives)
-    current_obj_vector = {"f_1": 0.5, "f_2": 0.6, "f_3": 0.62}
-    rps = {
-        "DM1": {"f_1": 0.1, "f_2": 0.4, "f_3": 0.8},
-        "DM2": {"f_1": 0.1, "f_2": 1.0, "f_3": 0.3},
-        "DM3": {"f_1": 0.9, "f_2": 0.3, "f_3": 0.0},
-    }
-    classification_list = [
-        {"f_1": ("<=", 0.1), "f_2": ("<=", 0.4), "f_3": (">=", 0.8)},
-        # {"f_1": ("<=", 0.1), "f_2": ("0", None), "f_3": ("<=", 0.3)},
-        {"f_1": ("<=", 0.1), "f_2": (">=", 0.9), "f_3": ("<=", 0.3)},
-        # {"f_1": (">=", 0.9), "f_2": ("<=", 0.3), "f_3": ("<", None)},
-        {"f_1": (">=", 0.9), "f_2": ("<=", 0.3), "f_3": ("<=", 0.3)},
-    ]
-    rps = list(rps.values())
-    # max reservations
-    agg_bounds = {"f_1": 0.9, "f_2": 0.9, "f_3": 0.8}
+    """Test that the differentiable multiple decision maker NIMBUS scalarization respects the worsen-until bounds."""
+    problem, current, classifications, agg_bounds, optimum = _group_nimbus_scenario()
 
-    problem_w_group_sf, group_sf = add_group_nimbus_diff(
-        problem, "group_sf", classification_list, current_obj_vector, agg_bounds
-    )
+    problem_w_group_sf, group_sf = add_group_nimbus_diff(problem, "group_sf", classifications, current, agg_bounds)
 
-    # solver_group_sf = PyomoIpoptSolver(problem_w_group_sf)
-    solver_group_sf = PyomoBonminSolver(problem_w_group_sf)
-    result = solver_group_sf.solve(group_sf)
-    assert result.success
+    result = PyomoBonminSolver(problem_w_group_sf).solve(group_sf)
 
-    # agg bounds should be respected
-    assert result.optimal_objectives["f_1"] < agg_bounds["f_2"]
-    assert result.optimal_objectives["f_2"] < agg_bounds["f_2"]
-    assert result.optimal_objectives["f_3"] < agg_bounds["f_3"]
+    _check_group_nimbus_result(problem, problem_w_group_sf, result, agg_bounds, optimum)
+
+
+_TYPO_CLASSIFICATIONS = {"f_1": ("<", None), "f_2": ("0", None), "f_3": (">", 0.85)}
+_TYPO_GROUP_CLASSIFICATION = {"f_1": ("improve", [0.3]), "f_2": ("improve", [0.4]), "f_3": ("worse", [0.85])}
+
+
+@pytest.mark.scalarization
+@pytest.mark.parametrize(
+    "add_sf",
+    [
+        lambda p, cur: add_nimbus_sf_diff(p, "sf", _TYPO_CLASSIFICATIONS, cur),
+        lambda p, cur: add_nimbus_sf_nondiff(p, "sf", _TYPO_CLASSIFICATIONS, cur),
+        lambda p, cur: add_group_nimbus(p, "sf", [_TYPO_CLASSIFICATIONS], cur, {"f_1": 1.0, "f_2": 1.0, "f_3": 0.85}),
+        lambda p, cur: add_group_nimbus_diff(
+            p, "sf", [_TYPO_CLASSIFICATIONS], cur, {"f_1": 1.0, "f_2": 1.0, "f_3": 0.85}
+        ),
+        lambda p, cur: add_group_nimbus_sf(p, "sf", [_TYPO_CLASSIFICATIONS], cur),
+        lambda p, cur: add_group_nimbus_compromise(p, "sf", _TYPO_GROUP_CLASSIFICATION, cur),
+        lambda p, cur: add_group_nimbus_compromise_diff(p, "sf", _TYPO_GROUP_CLASSIFICATION, cur),
+    ],
+    ids=[
+        "nimbus_sf_diff",
+        "nimbus_sf_nondiff",
+        "group_nimbus",
+        "group_nimbus_diff",
+        "group_nimbus_sf",
+        "group_nimbus_compromise",
+        "group_nimbus_compromise_diff",
+    ],
+)
+def test_nimbus_unsupported_classification_raises(add_sf):
+    """Test that the NIMBUS scalarizations reject an unsupported classification instead of ignoring it.
+
+    The classification for f_3 has a typo ('>' instead of '>=', 'worse' instead of 'worsen'). Silently skipping it
+    would drop the decision maker's bound on f_3.
+    """
+    problem = dtlz2(3, 3)
+    current = {"f_1": 0.5, "f_2": 0.5, "f_3": np.sqrt(2) / 2}
+
+    with pytest.raises(ScalarizationError, match="f_3"):
+        add_sf(problem, current)
 
 
 @pytest.mark.scalarization

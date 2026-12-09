@@ -775,9 +775,10 @@ def add_nimbus_sf_diff(
                 pass
             case (c, _):
                 msg = (
-                    f"Warning! The classification {c} was supplied, but it is not supported."
-                    "Must be one of ['<', '<=', '0', '=', '>=']"
+                    f"The classification {c!r} was supplied for {_symbol}, but it is not supported. "
+                    "Must be one of ['<', '<=', '0', '=', '>=']."
                 )
+                raise ScalarizationError(msg)
 
     # add the auxiliary variable, scalarization, and constraints
     _problem = problem.add_variables([alpha])
@@ -990,9 +991,10 @@ def add_nimbus_sf_nondiff(
                 pass
             case (c, _):
                 msg = (
-                    f"Warning! The classification {c} was supplied, but it is not supported."
-                    "Must be one of ['<', '<=', '0', '=', '>=']"
+                    f"The classification {c!r} was supplied for {_symbol}, but it is not supported. "
+                    "Must be one of ['<', '<=', '0', '=', '>=']."
                 )
+                raise ScalarizationError(msg)
 
     max_expr = f"Max({','.join(max_args)})"
 
