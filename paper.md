@@ -118,21 +118,41 @@ were limited.
 # State of the field
 
 Many open source frameworks support research on non-preference-based, *a
-priori*, and *a posteriori* multiobjective optimization methods. Libraries, such
-as jMetal [@durillo2010jmetal], PlatEMO [@PlatEMO], pymoo [@pymoo], Platypus
-[@platypus], DEAP [@deap], pagmo/pygmo [@pagmo], and ParMOO [@parmoo], have
-become commonplace, particularly for evolutionary multiobjective optimization
-approaches; fewer software exist for scalarization-based methods, one notable
-exception being vOptSolver and its successor MultiObjectiveAlgorithms.jl
-[@dowson2025MOA.jl]. These tools provide rich support for solution generation
+priori*, and *a posteriori* multiobjective optimization methods. Widely used
+libraries, such as jMetal [@durillo2010jmetal], PlatEMO [@PlatEMO], pymoo
+[@pymoo], Platypus [@platypus], DEAP [@deap], pagmo/pygmo [@pagmo], and ParMOO
+[@parmoo], focus mainly on evolutionary methods. MultiObjectiveAlgorithms.jl
+[@dowson2025MOA.jl] (the successor of vOptSolver) implements exact methods for
+multiobjective mathematical programming. These tools provide rich support for
+solution generation
 and benchmarking, and some offer preference-based mechanisms, such as reference
-point integration. However, these features are designed mainly for *a priori*
-use; support for the iterative, decision-maker-driven workflows that
-characterize interactive methods is lacking. Since existing frameworks assume in
-their core execution model a single optimization run without structured
-intervention, accommodating interactive workflows would require changes to core
-abstractions rather than incremental extensions, making it impractical to
-contribute these features to existing tools.
+point integration. Most of these libraries implement some form of
+scalarization, such as a weighted sum or the Tchebycheff scalarization, and
+decomposition-based algorithms, such as MOEA/D [@zhang2007moead].
+
+None of these libraries specializes in interactive methods, but some implement
+instances of them, such as pymoo's PI-NSGA-II [@deb2010pinsga2]. Some libraries
+allow interaction during an evolutionary process, where a reference point can
+be changed while an algorithm runs to guide the search, as in InDM2
+[@nebro2018indm2] in jMetal (version 8.0 and later). Interaction, however,
+relies on a running algorithm: e.g., pymoo's PI-NSGA-II prompts for input on a
+console inside the generation loop, and jMetal expects reference points from
+another thread or from the keyboard during the run. pymoo's ask-and-tell
+interface does not change this, as it hands out solutions to be evaluated, not
+requests for the decision maker's preferences. In these libraries, the
+interactive process is not represented explicitly, making it challenging to
+keep track of state, which can be saved at most by pickling the running
+algorithm. None of these libraries implements scalarization-based interactive
+methods, such as NIMBUS or the NAUTILUS family of methods [@mhp], which solve
+scalarized subproblems after each preference expression. Interactive methods
+need a problem model reusable across methods and solvers, method state across
+iterations, and support for several preference types. These are foundational
+design choices (C1-C3 in the Software design section) rather than extensions to
+libraries built around running a single optimization algorithm to completion.
+DESDEO's goal is to support interactive multiobjective optimization methods and
+processes from the ground up. This means that the preferences given, the
+solutions seen, and the iterations must be kept track of in a manner that
+allows an interactive process to be stored, resumed, and analyzed.
 
 Without dedicated frameworks, implementations of interactive methods
 have typically been standalone prototypes or tightly coupled to specific
