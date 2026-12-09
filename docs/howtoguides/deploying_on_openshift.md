@@ -1,5 +1,10 @@
 # How to deploy DESDEO on OpenShift (Kubernetes)
 
+!!! Warning "Work in progress"
+
+    This guide concerns DESDEO's web-API and web-GUI, which are under active development
+    and not yet complete. Expect changes.
+
 ## Overview
 
 This guide walks through deploying the full DESDEO stack, FastAPI backend,

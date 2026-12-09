@@ -1,5 +1,9 @@
 # How to host a DESDEO web application on Kubernetes
 
+!!! Warning "Work in progress"
+
+    This guide concerns DESDEO's web-API and web-GUI, which are under active development
+    and not yet complete. Expect changes.
 
 This is a how-to guide to setting up a DESDEO web application on Kubernetes. Specifically, the aim is to provide one easy way to get desdeo-webapi, desdeo-webui and a database running on [CSC Rahti](https://docs.csc.fi/cloud/rahti2/). Rahti is running Openshift OKD v4 with Kubernetes v1.28. If you are trying to host your web application somewhere else, all the steps presented here might not be directly applicable, but the process should be similar.
 

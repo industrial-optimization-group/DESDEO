@@ -1,5 +1,10 @@
 # How to add a solution description to a problem
 
+!!! Warning "Work in progress"
+
+    This guide concerns DESDEO's web-API and web-GUI, which are under active development
+    and not yet complete. Expect changes.
+
 By default, the web-GUI shows a solution as a list of objective values. For many
 problems, those numbers alone do not tell a decision maker what the solution
 actually means. They may also want to know which investments it makes, what each

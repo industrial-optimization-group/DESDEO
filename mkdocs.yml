@@ -16,7 +16,6 @@ nav:
   - "Tutorials":
       - "": "tutorials/index.md"
       - "A primer on interactive multiobjective optimization": "tutorials/moo_primer.md"
-      - "Contributing to DESDEO": "tutorials/contributing.md"
   - "Explanation":
       - "": "explanation/index.md"
       - "The problem format": "explanation/problem_format.ipynb"
@@ -37,12 +36,6 @@ nav:
       - "How to install DESDEO": "howtoguides/installing.md"
       - "How to get started using DESDEO": "howtoguides/full_example.ipynb"
       - "How to define a multiobjective optimization problem": "howtoguides/how_to_define_a_problem.ipynb"
-      - "How to host a DESDEO web application on Kubernetes": "howtoguides/kubernetes.md"
-      - "How to deploy DESDEO on OpenShift": "howtoguides/deploying_on_openshift.md"
-      - "How to run DESDEO's web-API and web-GUI": "howtoguides/api_and_gui.md"
-      - "How to solve problems with the web-GUI": "howtoguides/webui_solving_problems.md"
-      - "How to add a solution description to a problem": "howtoguides/solution_descriptions.md"
-      - "How to implement method interfaces in the Web-GUI": "howtoguides/implementing_method_interfaces.md"
       - "How to utilize 'MCDM' methods": "howtoguides/how_to_utilize_mcdm_methods.ipynb"
       - "How to use the NAUTILUS Navigator method": "howtoguides/nautilus_navigator.md"
       - "How to use the NAUTILI method": "howtoguides/nautili.ipynb"
@@ -67,13 +60,20 @@ nav:
       - "adm": "api/desdeo_adm.md"
       - "gdm": "api/desdeo_gdm.md"
       - "explanations": "api/desdeo_explanations.md"
+  - "Contributing": "tutorials/contributing.md"
   - "Web-API (WIP)":
       - "": "web_api/index.md"
+      - "How to run DESDEO's web-API and web-GUI": "howtoguides/api_and_gui.md"
+      - "How to add a solution description to a problem": "howtoguides/solution_descriptions.md"
+      - "How to host a DESDEO web application on Kubernetes": "howtoguides/kubernetes.md"
+      - "How to deploy DESDEO on OpenShift": "howtoguides/deploying_on_openshift.md"
       - "OpenAPI reference": "web_api/openapi.md"
       - "Database models": "web_api/models.md"
       - "Database relations mapping": "web_api/relations.md"
   - "Web-GUI (WIP)":
       - "": "web_gui/index.md"
+      - "How to solve problems with the web-GUI": "howtoguides/webui_solving_problems.md"
+      - "How to implement method interfaces in the Web-GUI": "howtoguides/implementing_method_interfaces.md"
 
 watch:
   - desdeo

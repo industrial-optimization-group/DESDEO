@@ -1,5 +1,10 @@
 # Implementing method interfaces in the Web-GUI
 
+!!! Warning "Work in progress"
+
+    This guide concerns DESDEO's web-GUI, which is under active development
+    and not yet complete. Expect changes.
+
 This guide explains how to implement a new interactive method interface in
 DESDEO's Web-GUI. It covers the file structure, the separation between API
 handling and UI logic, and how to reuse existing components.

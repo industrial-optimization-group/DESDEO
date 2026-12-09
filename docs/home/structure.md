@@ -1,16 +1,22 @@
 # The structure of DESDEO
 
-In the big picture, DESDEO is not just meant to be a collection of interactive
-multiobjective optimization methods, but a __full stack__ solution (which can be
-run as an application) to provide decision-support for decision makers to tackle
-real-life multiobjective optimization problems by utilizing interactive methods.
-Being a full stack solution, it consists of three main components:
+DESDEO consists of three components:
 
-1. [__the core-logic__](#the-core-logic),
-2. [__the web-API__](#the-web-api), and
-3. [__the web-GUI__](#the-web-gui).
+1. [__the core-logic__](#the-core-logic), a Python library for modeling
+   multiobjective optimization problems and implementing interactive methods,
+   which can be used on its own;
+2. [__the web-API__](#the-web-api) (work in progress), which makes the
+   core-logic available over HTTP and stores users, problems, and interactive
+   sessions in a database; and
+3. [__the web-GUI__](#the-web-gui) (work in progress), a graphical interface
+   built on the web-API.
 
-We will describe each of these components in the following sections.
+The core-logic is the stable, documented part of DESDEO. The web-API and the
+web-GUI are being developed to extend it into a decision-support system that
+can be run as an application, but they are not yet complete. They have been
+utilized successfully as such already in multiple applications but they are not
+adequate for general use yet. We describe each component in the following
+sections.
 
 ## The core-logic
 
@@ -30,12 +36,12 @@ optimization problems are handled in the core-logic.
 
 The second main module is `desdeo.tools`. This module contains additional
 utilities, which can be considered to be generic, and not specific to any type
-of interactive methods (such as MCDM or EMO, covered next). This includes
+of method (such as the MCDM and EMO methods covered next). This includes
 scalarization and solver interfaces to existing optimization algorithms, for
 example, Gurobi, or utilities, such as the payoff-table method.
 
-Next, we have the first of the main modules that contain logic for
-implementing interactive multiobjective optimization methods, `desdeo.mcdm`. The
+Next, `desdeo.mcdm` contains the logic for implementing interactive
+multiobjective optimization methods. The
 name _MCDM_ refers to interactive methods that have been inspired by more
 traditional approaches in the field of multi-criteria decision-making. In
 practice, these are interactive methods that often rely on scalarization in one
@@ -46,14 +52,18 @@ methods are implemented as functions. These functions can be mixed and matched
 to create existing interactive methods, or completely new ones with relative
 little effort.
 
-Lastly, the second of the main modules containing logic for implementing interactive
-methods is `desdeo.emo`. This module is for evolutionary multiobjective optimization
-methods, which utilize heuristic to improve a population of solutions iteratively.
-Unlike MCDM methods, EMO (evolutionary multiobjective optimization) methods are implemented
-using [templates and publish-subscribe patterns](../explanation/templates_and_pub_sub.ipynb).
-Nonetheless, the `desdeo.emo` contains many different cross-over, mutation, selection, and
-termination operators, which can be combined in different way to create existing
-or new EMO methods.
+Lastly, `desdeo.emo` contains evolutionary multiobjective optimization (EMO)
+algorithms, which utilize heuristics to improve a population of solutions
+iteratively. EMO algorithms are not interactive methods by themselves: typically,
+they approximate the whole Pareto front in a single run, after which a decision
+maker can choose from the solutions found. Some of them can also take
+preference information to focus the search on a region of interest, in which case
+they can be used in interactive processes (see
+[Implemented methods and features](features.md)). Unlike MCDM methods, EMO
+algorithms are implemented using [templates and publish-subscribe
+patterns](../explanation/templates_and_pub_sub.ipynb). `desdeo.emo` contains many
+different crossover, mutation, selection, and termination operators, which can be
+combined in different ways to create existing or new EMO algorithms.
 
 Apart from the four main modules, the core-logic includes additional modules,
 such as `desdeo.adm` (artificial decision makers for benchmarking interactive

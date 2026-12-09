@@ -7,8 +7,14 @@
 
 !!! NOTE
 
-    This guide assumes that you have already [installed DESDEO](./installing.md),
-    and that you have created and activated a virtual environment.
+    This guide assumes that you have already [installed DESDEO](./installing.md)
+    __from its source on GitHub__ (a clone of the repository), and that you have
+    created and activated a virtual environment. Installing DESDEO with
+    `pip install desdeo` installs only the core-logic: the web-API and the
+    web-GUI need the source tree and the web dependencies described below.
+
+    In addition, the web-GUI needs [Node.js](https://nodejs.org/en/download)
+    (version 24, which includes `npm`).
 
 DESDEO's web-API is developed in Python and requires some extra dependencies, compared
 to the core-logic, to be installed. However, the web interface for DESDEO, the web-GUI,
@@ -28,10 +34,18 @@ Install the `web` dependencies with the following command if you have not alread
     uv sync
     ```
 
+    `uv sync` installs the development and web dependencies by default.
+
 === "Poetry"
 
     ```bash
     poetry install
+    ```
+
+=== "pip"
+
+    ```bash
+    pip install -e . --group web
     ```
 
 This will install the required dependencies for the web-API. The web-API itself is
@@ -51,6 +65,11 @@ command:
 python desdeo/api/db_init.py
 ```
 
+In debug mode (the default, set by `debug = true` in `desdeo/api/config.toml`),
+this also creates a test user with the username `analyst` and the password
+`analyst`, and adds some test problems for it. Use this user to log in to the
+web-GUI; there is no need to register a new account.
+
 Once the database schema has been generated, you can start the web-API with the
 following command:
 
@@ -64,8 +83,9 @@ uvicorn --app-dir=./desdeo/api/ app:app --reload
 
 The source files for the web-GUI are located in the `webui` folder at the **root-level**
 of the project. Unlike the core-logic and the web-API, the web-GUI is developed in
-TypeScript. It is assumed that the node package manager `npm` ([link](https://www.npmjs.com/))
-is available on the system. Use `npm` to install the web-GUI's dependencies
+TypeScript. It requires [Node.js](https://nodejs.org/en/download) (version 24),
+which includes the node package manager `npm`. Use `npm` to install the
+web-GUI's dependencies
 
 ```bash
 cd webui
