@@ -29,7 +29,14 @@ from desdeo.tools.indicators_unary import (
 
 
 @pytest.mark.indicators
-@pytest.mark.parametrize("obj, shape", list(product([2, 3, 4], ["simplex", "sphere", "inv_simplex", "inv_sphere"])))
+@pytest.mark.parametrize(
+    "obj, shape",
+    [
+        # The 3 and 4 objective cases take 15-30 s each.
+        pytest.param(obj, shape, marks=pytest.mark.slow) if obj > 2 else (obj, shape)
+        for obj, shape in product([2, 3, 4], ["simplex", "sphere", "inv_simplex", "inv_sphere"])
+    ],
+)
 def test_hv(obj, shape):
     """Test the hypervolume indicator for different PF shapes, dimensions, and densities."""
     num_points = [50, 100, 500]
@@ -61,6 +68,7 @@ def test_hv(obj, shape):
 
 
 @pytest.mark.indicators
+@pytest.mark.slow
 def test_hv_batch():
     """Test the hypervolume indicator for a batch of PFs."""
     num_full_points = 500
@@ -93,6 +101,7 @@ def test_hv_batch():
 
 
 @pytest.mark.indicators
+@pytest.mark.slow
 def test_distance_indicators():
     """Test the distance indicators for a batch of PFs."""
     num_full_points = 500

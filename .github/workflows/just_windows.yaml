@@ -1,0 +1,42 @@
+name: "just recipes on Windows"
+
+# Checks that the justfile recipes run in PowerShell on Windows (the
+# justfile's windows-shell), as contributors on Windows use them.
+
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - "justfile"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/just_windows.yaml"
+  push:
+    branches: [master]
+    paths:
+      - "justfile"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/just_windows.yaml"
+
+jobs:
+  just-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install DESDEO (as in the contributing guide)
+        run: uv sync --python 3.12
+
+      - name: List recipes
+        run: uv run just --list
+
+      - name: Run a test recipe through PowerShell
+        run: uv run just test tests/test_infix_parser.py tests/test_lagrange_utils.py
