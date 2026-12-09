@@ -118,33 +118,42 @@ were limited.
 # State of the field
 
 Many open source frameworks support research on non-preference-based, *a
-priori*, and *a posteriori* multiobjective optimization methods. Libraries, such
-as jMetal [@durillo2010jmetal], PlatEMO [@PlatEMO], pymoo [@pymoo], Platypus
-[@platypus], DEAP [@deap], pagmo/pygmo [@pagmo], and ParMOO [@parmoo], have
-become commonplace, particularly for evolutionary multiobjective optimization
-approaches; fewer software exist for scalarization-based methods, one notable
-exception being vOptSolver and its successor MultiObjectiveAlgorithms.jl
-[@dowson2025MOA.jl]. These tools provide rich support for solution generation
-and benchmarking, and some offer preference-based mechanisms, such as reference
-point integration. However, these features are designed mainly for *a priori*
-use; support for the iterative, decision-maker-driven workflows that
-characterize interactive methods is lacking. Since existing frameworks assume in
-their core execution model a single optimization run without structured
-intervention, accommodating interactive workflows would require changes to core
-abstractions rather than incremental extensions, making it impractical to
-contribute these features to existing tools.
+priori*, and *a posteriori* multiobjective optimization methods. Widely used
+libraries, such as jMetal [@durillo2010jmetal], PlatEMO [@PlatEMO], pymoo
+[@pymoo], Platypus [@platypus], DEAP [@deap], pagmo/pygmo [@pagmo], and ParMOO
+[@parmoo], focus mainly on evolutionary methods, while
+MultiObjectiveAlgorithms.jl [@dowson2025MOA.jl] implements exact methods for
+multiobjective mathematical programming. Most of them implement scalarization,
+e.g., a weighted sum or the Tchebycheff scalarization, and decomposition-based
+algorithms, such as MOEA/D [@zhang2007moead], and some offer
+reference-point-based preference mechanisms.
 
-Without dedicated frameworks, implementations of interactive methods
-have typically been standalone prototypes or tightly coupled to specific
+None of these libraries specializes in interactive methods, but some implement
+instances of them, such as PI-NSGA-II [@deb2010pinsga2] in pymoo and InDM2
+[@nebro2018indm2] in jMetal, where the decision maker ranks solutions or
+changes a reference point while the algorithm runs. Interaction thus relies on
+a running algorithm, with preferences entered at a console or from another
+thread; pymoo's ask-and-tell interface hands out solutions to evaluate, not
+requests for preferences. The interactive process is not represented
+explicitly, and its state can be saved at most by pickling the running
+algorithm. None of these libraries implements scalarization-based interactive
+methods, such as NIMBUS or the NAUTILUS family of methods [@mhp], which solve
+scalarized subproblems after each preference expression. Such methods need a
+problem model reusable across methods and solvers, method state across
+iterations, and support for several preference types, so that an interactive
+process can be stored, resumed, and analyzed. These are foundational design
+choices (C1-C3 in the Software design section), not extensions to libraries
+built around single optimization runs, which is why DESDEO2 supports
+interactive methods and processes from the ground up.
+
+Without dedicated frameworks, implementations of interactive methods have
+typically been standalone prototypes or tightly coupled to specific
 applications, making them difficult to reuse, compare, or extend beyond their
 original context, e.g., [@Vetturini2025; @siraj2015priest]. Earlier versions of
-DESDEO [@Ojalehto2016; @misitano2021desdeo] began addressing this lack by
-providing an open source framework specifically for interactive methods, and
-DESDEO2 builds on this foundation with its restructured and redesigned
-core-logic. Rather than replacing existing optimization frameworks, DESDEO2
-complements them by allowing solvers from other libraries, such as SciPy
-[@2020SciPy-NMeth], to be used as computational backends within its interactive
-method workflows.
+DESDEO [@Ojalehto2016; @misitano2021desdeo] began addressing this lack, and
+DESDEO2 builds on them with a redesigned core-logic. DESDEO2 complements
+existing frameworks by using solvers from other libraries, such as SciPy
+[@2020SciPy-NMeth], as computational backends.
 
 # Software design
 
@@ -240,7 +249,7 @@ DESDEO2's core-logic is actively used in ongoing research at the University of
 Jyväskylä, supporting multiple Research Council of Finland funded projects and
 doctoral and master-level theses; recent examples include
 [@saini2025efficient; @pajasmaa2026nautili; @saini2026harvest;
-@tahvanainen2026climate]. The framework has been presented at multiple
+@tahvanainen2026climate; @misitano2026constraint]. The framework has been presented at multiple
 international conferences and used in university-level teaching, including an
 international summer school in 2025, and in public demonstrations during
 European Researchers' Night events. Since early 2024, DESDEO2's development
