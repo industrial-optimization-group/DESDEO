@@ -249,7 +249,7 @@ DESDEO2's core-logic is actively used in ongoing research at the University of
 Jyväskylä, supporting multiple Research Council of Finland funded projects and
 doctoral and master-level theses; recent examples include
 [@saini2025efficient; @pajasmaa2026nautili; @saini2026harvest;
-@tahvanainen2026climate]. The framework has been presented at multiple
+@tahvanainen2026climate; @misitano2026constraint]. The framework has been presented at multiple
 international conferences and used in university-level teaching, including an
 international summer school in 2025, and in public demonstrations during
 European Researchers' Night events. Since early 2024, DESDEO2's development
