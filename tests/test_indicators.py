@@ -1,5 +1,6 @@
 """Tests for indicators."""
 
+import time
 from itertools import product
 from math import factorial
 
@@ -207,6 +208,51 @@ def test_igd_plus_batch():
         assert np.isclose(igd_plus_indicators.igd_plus, pymoo_igd_plus, atol=1e-6), (
             f"IGD+ for {set_name} does not match pymoo's result"
         )
+
+
+@pytest.mark.indicators
+def test_igd_plus_matches_plain_loop():
+    """Test that IGD+ matches a plain loop implementation for p == 2 and other values of p."""
+
+    def plain_loop_igd_plus(solutions, reference, p):
+        total = 0.0
+        for y_p in reference:
+            min_distance = float("inf")
+            for y_n in solutions:
+                distance = np.sum(np.maximum(0, y_n - y_p) ** p)
+                min_distance = min(min_distance, distance)
+            total += min_distance ** (1 / p)
+        return total / reference.shape[0]
+
+    rng = np.random.default_rng(0)
+    reference_set = rng.random((40, 3))
+    solution_set = rng.random((12, 3)) + 0.2
+
+    for p in [1.0, 2.0, 3.0]:
+        expected = plain_loop_igd_plus(solution_set, reference_set, p)
+        result = igd_plus_indicator(solution_set, reference_set, p=p)
+        assert np.isclose(result.igd_plus, expected, rtol=1e-12, atol=1e-12), (
+            f"IGD+ with p={p} does not match the plain loop implementation"
+        )
+
+    # The p == 2 path goes through moocore, so check it against moocore directly as well.
+    result_p2 = igd_plus_indicator(solution_set, reference_set, p=2.0)
+    assert np.isclose(result_p2.igd_plus, moocore.igd_plus(solution_set, ref=reference_set), rtol=1e-12, atol=1e-12)
+
+
+@pytest.mark.indicators
+def test_igd_plus_large_reference_set_is_fast():
+    """Test that IGD+ on a large reference set is fast and gives the expected value."""
+    rng = np.random.default_rng(0)
+    reference_set = rng.random((5400, 5))
+    solution_set = rng.random((105, 5)) + 0.2
+
+    start = time.perf_counter()
+    result = igd_plus_indicator(solution_set, reference_set)
+    elapsed = time.perf_counter() - start
+
+    assert result.igd_plus == pytest.approx(0.21173021728054273)
+    assert elapsed < 1.0, f"IGD+ took {elapsed:.2f} s on a large reference set"
 
 
 @pytest.mark.indicators
