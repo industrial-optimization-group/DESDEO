@@ -5,6 +5,7 @@ NOTE: No routers should be defined in this file!
 
 import hashlib
 import json
+import logging
 import threading
 from collections import OrderedDict
 from collections.abc import Iterable
@@ -82,6 +83,8 @@ from desdeo.tools.robust import add_weighted_scenarios, add_worst_case_robust
 from desdeo.tools.scenarios import build_combined_scenario_problem, symbols_in
 from desdeo.tools.stochastic import add_conditional_value_at_risk, add_expected_value
 from desdeo.tools.utils import payoff_table_method
+
+logger = logging.getLogger(__name__)
 
 
 def get_solver_results_at(actual_state, index: int) -> SolverResults:
@@ -570,8 +573,8 @@ def _apply_uncertainty_measures(
             for obj in combined.objectives
         ]
         combined = combined.model_copy(update={"objectives": updated_objectives})
-    except Exception:  # noqa: S110
-        pass
+    except Exception:
+        logger.exception("The payoff table of the combined problem failed; continuing without ideal and nadir.")
 
     return combined
 

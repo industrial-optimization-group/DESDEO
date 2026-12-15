@@ -335,8 +335,9 @@ def _build_combined_problem_and_initialize(
     try:
         estimated_ideal, estimated_nadir = payoff_table_method(combined_problem, solver, solver_options=solver_options)
         combined_problem = combined_problem.update_ideal_and_nadir(estimated_ideal, estimated_nadir)
-    except Exception:  # noqa: S110
-        pass  # proceed without ideal/nadir if payoff table fails
+    except Exception:
+        # Proceed without ideal/nadir; `initialize` tries again.
+        logger.exception("The payoff table of the problem combined from problem %s failed.", base_problem_db.id)
 
     descriptions = (
         _retargeted_solution_descriptions(base_problem_db, combined_problem, request.uncertainty_measures, db_session)
@@ -576,8 +577,9 @@ def initialize(
             estimated_ideal, estimated_nadir = payoff_table_method(
                 problem, solver, require_success=True, solver_options=solver_options
             )
-        except Exception:  # noqa: S110
-            pass  # proceed without ideal/nadir -- generate_starting_point raises its own clean error
+        except Exception:
+            # Proceed without ideal/nadir; generate_starting_point raises its own clean error.
+            logger.exception("The payoff table of problem %s failed.", problem_db.id)
         else:
             # Only fill in missing values, and skip non-finite estimates: a NaN would never be
             # retried, since it isn't None. Skipped symbols stay None for a later attempt.
@@ -1389,6 +1391,7 @@ def _probe_new_problem_feasibility(
             base_problem, None, constraints, solver_class, solver_options
         )
     except Exception as e:
+        logger.exception("The feasibility check of a modified problem failed.")
         return (
             None,
             float("nan"),
@@ -1508,6 +1511,7 @@ def _run_modification_checks_background(
                     problem, solver=effective_solver, require_success=True, solver_options=solver_options
                 )
             except Exception as e:
+                logger.exception("The payoff table of modified problem %s failed.", new_problem_id)
                 discard(
                     f"Could not compute the ideal and nadir points of the modified problem: {e} "
                     "The modification was discarded."
@@ -1528,9 +1532,9 @@ def _run_modification_checks_background(
             mod_state.error = None
             session.add(mod_state)
             session.commit()
-    except Exception:  # noqa: S110
+    except Exception:
         # Background tasks cannot surface errors to the caller; is_ready stays False.
-        pass
+        logger.exception("The background check of modified problem %s failed.", new_problem_id)
 
 
 @router.post("/modify-problem")
