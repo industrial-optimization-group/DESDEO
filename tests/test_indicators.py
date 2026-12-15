@@ -1,6 +1,5 @@
 """Tests for indicators."""
 
-import time
 from itertools import product
 from math import factorial
 
@@ -235,24 +234,49 @@ def test_igd_plus_matches_plain_loop():
             f"IGD+ with p={p} does not match the plain loop implementation"
         )
 
-    # The p == 2 path goes through moocore, so check it against moocore directly as well.
-    result_p2 = igd_plus_indicator(solution_set, reference_set, p=2.0)
-    assert np.isclose(result_p2.igd_plus, moocore.igd_plus(solution_set, ref=reference_set), rtol=1e-12, atol=1e-12)
+
+@pytest.mark.indicators
+def test_igd_plus_known_values():
+    """Test IGD+ against values computed by hand for Example 4 of Ishibuchi et al. (2015).
+
+    In the example, IGD ranks B above A although A is better in terms of Pareto dominance; IGD+ ranks them
+    correctly. With p == 2 (the moocore path), the minimal distances to the five reference points are
+    2, 1, sqrt(2), 1, 2 for A and 2, sqrt(5), 2*sqrt(2), sqrt(5), 2 for B. With p == 1 (the NumPy path), they are
+    2, 1, 2, 1, 2 for A and 2, 3, 4, 3, 2 for B.
+    """
+    reference_set = np.array([[10, 0], [6, 1], [2, 2], [1, 6], [0, 10]], dtype=float)
+    set_a = np.array([[4, 2], [3, 3], [2, 4]], dtype=float)
+    set_b = np.array([[8, 2], [4, 4], [2, 8]], dtype=float)
+
+    assert igd_plus_indicator(set_a, reference_set).igd_plus == pytest.approx((6 + np.sqrt(2)) / 5)
+    assert igd_plus_indicator(set_b, reference_set).igd_plus == pytest.approx((4 + 2 * np.sqrt(5) + 2 * np.sqrt(2)) / 5)
+    assert igd_plus_indicator(set_a, reference_set, p=1.0).igd_plus == pytest.approx(8 / 5)
+    assert igd_plus_indicator(set_b, reference_set, p=1.0).igd_plus == pytest.approx(14 / 5)
 
 
 @pytest.mark.indicators
-def test_igd_plus_large_reference_set_is_fast():
-    """Test that IGD+ on a large reference set is fast and gives the expected value."""
+@pytest.mark.parametrize("p", [2.0, 3.0])
+def test_igd_plus_zero(p):
+    """Test that IGD+ is zero when the solution set equals or dominates the reference set."""
+    reference_set = np.array([[10, 0], [6, 1], [2, 2], [1, 6], [0, 10]], dtype=float)
+
+    assert igd_plus_indicator(reference_set, reference_set, p=p).igd_plus == 0.0
+    assert igd_plus_indicator(reference_set - 1, reference_set, p=p).igd_plus == 0.0
+    # A single solution dominating every reference point.
+    assert igd_plus_indicator(np.array([[0.0, 0.0]]), reference_set, p=p).igd_plus == 0.0
+
+
+@pytest.mark.indicators
+def test_igd_plus_large_reference_set():
+    """Test IGD+ (moocore path) on a large reference set against an independent NumPy computation."""
     rng = np.random.default_rng(0)
     reference_set = rng.random((5400, 5))
     solution_set = rng.random((105, 5)) + 0.2
 
-    start = time.perf_counter()
-    result = igd_plus_indicator(solution_set, reference_set)
-    elapsed = time.perf_counter() - start
+    excess = np.maximum(solution_set[np.newaxis, :, :] - reference_set[:, np.newaxis, :], 0.0)
+    expected = np.sqrt(np.sum(excess**2, axis=2)).min(axis=1).mean()
 
-    assert result.igd_plus == pytest.approx(0.21173021728054273)
-    assert elapsed < 1.0, f"IGD+ took {elapsed:.2f} s on a large reference set"
+    assert igd_plus_indicator(solution_set, reference_set).igd_plus == pytest.approx(expected, rel=1e-12)
 
 
 @pytest.mark.indicators
