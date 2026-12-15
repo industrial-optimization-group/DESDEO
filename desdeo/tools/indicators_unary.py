@@ -17,7 +17,7 @@ European journal of operational research 292.2 (2021): 397-422.
 from warnings import warn
 
 import numpy as np
-from moocore import Hypervolume
+from moocore import Hypervolume, igd_plus
 from pydantic import BaseModel, Field
 from pymoo.indicators.rmetric import RMetric
 from scipy.spatial.distance import cdist
@@ -234,6 +234,10 @@ def igd_plus_indicator(solution_set: np.ndarray, reference_set: np.ndarray, p: f
         default here. Other values of `p` give a non-standard generalization that will not match the IGD+ values
         reported by, e.g., `moocore` or `pymoo`.
 
+        For p == 2, the value is computed with `moocore.igd_plus`, which is implemented in compiled code and
+        much faster than a pure-Python loop on large reference sets. For other values of `p`, a vectorised
+        NumPy computation is used instead.
+
     Args:
         solution_set (np.ndarray): The solution set being evaluated.
         reference_set (np.ndarray): The reference Pareto front.
@@ -242,20 +246,13 @@ def igd_plus_indicator(solution_set: np.ndarray, reference_set: np.ndarray, p: f
     Returns:
         IGDPlusIndicators: A Pydantic class containing the IGD+ indicator value.
     """
-    num_ref_points = reference_set.shape[0]
-    total_distance = 0.0
+    if p == 2:  # noqa: PLR2004
+        return IGDPlusIndicators(igd_plus=float(igd_plus(solution_set, ref=reference_set)))
 
-    for y_p in reference_set:
-        min_distance = float("inf")
-
-        for y_n in solution_set:
-            # Compute IGD+ distance (only positive differences)
-            distance = np.sum(np.maximum(0, y_n - y_p) ** p)  # Sum over objectives
-            min_distance = min(min_distance, distance)  # Store the closest one
-
-        total_distance += min_distance ** (1 / p)  # Apply the root AFTER summing over objectives
-
-    igd_plus_value = total_distance / num_ref_points
+    # Vectorised version of the plain double loop: for each reference point, take the
+    # smallest IGD+ distance over the solutions, then average over the reference set.
+    excess = np.maximum(solution_set[np.newaxis, :, :] - reference_set[:, np.newaxis, :], 0.0)
+    igd_plus_value = float((np.sum(excess**p, axis=2) ** (1 / p)).min(axis=1).mean())
     return IGDPlusIndicators(igd_plus=igd_plus_value)
 
 
