@@ -252,6 +252,7 @@ def symmetric_cones_preference_constraints(
     cone_ratio = cone_alpha / (1.0 - cone_alpha)
     max_dist = _max_distance(rps, scale_points, cip)
     bound = BOUND_MARGIN * max_dist
+    initial_direction = np.mean(rps, axis=0) - cip  # the initial value of the GRP is the mean of the RPs
 
     for m in range(m_dms):
         d_m = scale_points[m, :] - cip
@@ -259,6 +260,13 @@ def symmetric_cones_preference_constraints(
         d_m_norm = np.sqrt(d_m_norm_sq)
         d_m_hat = d_m / d_m_norm
         eps_m = NORM_SMOOTHING_EPS * d_m_norm_sq
+
+        # Initial values of the auxiliary variables, consistent with the initial value of the GRP
+        initial_t = initial_direction @ d_m / d_m_norm_sq
+        initial_b = cip + initial_t * d_m
+        initial_v = initial_direction - initial_t * d_m
+        initial_norm_v = np.sqrt(initial_v @ initial_v + eps_m)
+        initial_x = initial_b - initial_norm_v * cone_ratio * d_m_hat
 
         # --- 1. Auxiliary Variables ---
         # The bounds follow from the GRP being at most max_dist away from the CIP, with a safety margin.
@@ -270,7 +278,7 @@ def symmetric_cones_preference_constraints(
                 variable_type=VariableTypeEnum.real,
                 lowerbound=-t_bound,
                 upperbound=t_bound,
-                initial_value=1.0,
+                initial_value=initial_t,
             )
         )
         aux_variables.append(
@@ -280,7 +288,7 @@ def symmetric_cones_preference_constraints(
                 variable_type=VariableTypeEnum.real,
                 lowerbound=0.0,
                 upperbound=bound,
-                initial_value=0.0,
+                initial_value=initial_norm_v,
             )
         )
 
@@ -292,7 +300,7 @@ def symmetric_cones_preference_constraints(
                     variable_type=VariableTypeEnum.real,
                     lowerbound=cip[k] - bound,
                     upperbound=cip[k] + bound,
-                    initial_value=cip[k],
+                    initial_value=initial_b[k],
                 )
             )
             aux_variables.append(
@@ -302,7 +310,7 @@ def symmetric_cones_preference_constraints(
                     variable_type=VariableTypeEnum.real,
                     lowerbound=-bound,
                     upperbound=bound,
-                    initial_value=0.0,
+                    initial_value=initial_v[k],
                 )
             )
             aux_variables.append(
@@ -312,7 +320,7 @@ def symmetric_cones_preference_constraints(
                     variable_type=VariableTypeEnum.real,
                     lowerbound=cip[k] - bound * (1.0 + cone_ratio),
                     upperbound=cip[k] + bound * (1.0 + cone_ratio),
-                    initial_value=scale_points[m, k],
+                    initial_value=initial_x[k],
                 )
             )
 
