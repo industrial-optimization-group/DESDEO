@@ -47,6 +47,20 @@ default cone) however close the reference point is to the CIP; an absolute smoot
 `1e-4 / ||d_m||`.
 """
 
+MIN_DIRECTION_NORM = 1e-8
+"""Reference points (or projections) closer than this to the CIP in the scaled space are treated as being at the CIP."""
+
+
+def _check_directions(directions: np.ndarray) -> None:
+    """Raises a `ValueError` if a decision maker has no direction of improvement, as their score is then undefined."""
+    at_cip = np.flatnonzero(np.linalg.norm(directions, axis=1) <= MIN_DIRECTION_NORM)
+    if at_cip.size > 0:
+        msg = (
+            "The reference point (or its projection) must differ from the current iteration point, "
+            f"but it does not for the decision makers with indices {at_cip.tolist()}."
+        )
+        raise ValueError(msg)
+
 
 def _scaled_directions(
     grp: np.ndarray,
@@ -62,6 +76,7 @@ def _scaled_directions(
     grp_scaled = (np.asarray(grp, dtype=float) - ideal) / ranges
     scale_points = projections if projections is not None else rps
     directions = (scale_points - ideal) / ranges - cip_scaled
+    _check_directions(directions)
     return grp_scaled - cip_scaled, directions
 
 
@@ -462,7 +477,7 @@ def build_grp_subproblem(
     All inputs are scaled to [0, 1] inside the subproblem. The reference points are assumed to dominate
     the current iteration point `cip`, and to be at a reasonable distance from it (at least about 1e-2 in
     the scaled space; the symmetric cones model gets numerically harder to solve the closer a reference point is
-    to the `cip`); this is the responsibility of the caller.
+    to the `cip`); this is the responsibility of the caller. Only a reference point at the `cip` is rejected.
 
     Args:
         rps (np.ndarray): An array of shape (m_dms, k_objs) containing the individual reference points.
@@ -479,6 +494,9 @@ def build_grp_subproblem(
         preference_kwargs (dict | None, optional): Extra keyword arguments passed on to `preference_factory`,
             e.g., `{"cone_alpha": 0.3}` for `symmetric_cones_preference_constraints`. Defaults to None.
 
+    Raises:
+        ValueError: If the reference point of a decision maker, or its projection when given, is at the `cip`.
+
     Returns:
         Problem: The fully assembled DESDEO `Problem` object, ready to be passed to a solver.
     """
@@ -489,6 +507,7 @@ def build_grp_subproblem(
     cip_scaled = (cip - ideal) / ranges
     rps_scaled = (rps - ideal) / ranges
     projections_scaled = (projections - ideal) / ranges if projections is not None else None
+    _check_directions((projections_scaled if projections_scaled is not None else rps_scaled) - cip_scaled)
 
     # The GRP is a convex combination of the reference points, so it lies in their bounding box.
     grp_lower = rps_scaled.min(axis=0) - GRP_BOUND_PADDING
@@ -665,7 +684,8 @@ def solve_grp_subproblem(
             are used. Defaults to None.
 
     Raises:
-        ValueError: If `preference_model` is not one of the available models.
+        ValueError: If `preference_model` is not one of the available models, or if the reference point of a
+            decision maker, or its projection when given, is at the `cip`.
 
     Returns:
         GRPResult: The GRP, the satisfaction scores, the max-min value and the weights.
@@ -694,6 +714,10 @@ def solve_grp_subproblem(
     except Exception as error:
         return GRPResult(grp=None, satisfaction=None, alpha=None, weights=None, success=False, message=str(error))
 
+    if not result.success:
+        # The solver stopped before reaching an optimum: its last point is not a max-min fair GRP.
+        return GRPResult(grp=None, satisfaction=None, alpha=None, weights=None, success=False, message=result.message)
+
     variables = result.optimal_variables
     grp_scaled = np.array([variables[f"cgrp_scaled_{k}"] for k in range(k_objs)])
     grp = grp_scaled * (nadir - ideal) + ideal
@@ -704,6 +728,6 @@ def solve_grp_subproblem(
         satisfaction=satisfaction,
         alpha=float(np.min(satisfaction)),
         weights=np.array([variables[f"w_{m}"] for m in range(m_dms)]),
-        success=result.success,
+        success=True,
         message=result.message,
     )

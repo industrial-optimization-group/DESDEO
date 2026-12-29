@@ -15,6 +15,7 @@ from desdeo.gdm.grp_subproblem import (
 )
 from desdeo.problem import get_ideal_dict, get_nadir_dict, objective_dict_to_numpy_array
 from desdeo.problem.testproblems import binh_and_korn, river_pollution_problem, zdt1
+from desdeo.tools.pyomo_solver_interfaces import IpoptOptions
 from desdeo.tools.utils import PyomoIpoptSolver
 
 
@@ -458,6 +459,88 @@ def test_solve_grp_subproblem_options_and_errors():
 
     with pytest.raises(ValueError, match="Unknown preference model"):
         solve_grp_subproblem(rps, cip, ideal, nadir, "median")  # type: ignore[arg-type]
+
+
+@pytest.mark.gdmtools
+@pytest.mark.parametrize(
+    ("model", "expected_grp", "expected_s"),
+    [
+        ("additive", [0.6, 0.75], [0.4139, 0.4802, 0.4031, 0.5202]),
+        ("cones", [0.6546, 0.7391], [0.1182, 0.2878, 0.1182, 0.4334]),
+    ],
+)
+def test_solve_grp_subproblem_with_projections(model, expected_grp, expected_s):
+    """The scores are scaled with the projections, while the GRP stays in the convex hull of the reference points.
+
+    Projected scaling example of the paper: the reference points of "scaling_original" projected onto the Pareto
+    front of ZDT1 along the improvement directions of the decision makers.
+    """
+    setup = PAPER_SETUPS["scaling_original"]
+    rps, cip = np.array(setup["rps"]), np.array(setup["cip"])
+    projections = np.array([[0.003068, 0.944615], [0.094735, 0.692210], [0.725280, 0.148367], [0.231000, 0.519375]])
+
+    result = solve_grp_subproblem(rps, cip, np.zeros(2), np.ones(2), model, projections=projections)
+
+    assert result.success
+    assert np.allclose(result.grp, expected_grp, atol=SCORE_ATOL)
+    assert np.allclose(result.satisfaction, expected_s, atol=SCORE_ATOL)
+    assert np.allclose(result.grp, result.weights @ rps, atol=1e-5)
+
+
+class _FailingSolver:
+    """A solver that raises an error when solving."""
+
+    def __init__(self, problem):
+        self.problem = problem
+
+    def solve(self, target):
+        msg = f"could not solve {target}"
+        raise RuntimeError(msg)
+
+
+@pytest.mark.gdmtools
+@pytest.mark.parametrize("model", list(MODELS))
+@pytest.mark.parametrize(
+    ("solver_kwargs", "message"),
+    [
+        ({"solver_options": IpoptOptions(max_iter=1)}, "maxIterations"),  # stops before the optimum
+        ({"solver": _FailingSolver}, "could not solve"),  # raises an error
+    ],
+    ids=["not_converged", "raises"],
+)
+def test_solve_grp_subproblem_failure(model, solver_kwargs, message):
+    """A failed solve is reported as a failure, and no unfinished GRP is returned."""
+    rps, cip, ideal, nadir = _random_case(5, 2, 4)
+    result = solve_grp_subproblem(rps, cip, ideal, nadir, model, **solver_kwargs)
+
+    assert not result.success
+    assert message in result.message
+    assert result.grp is None
+    assert result.satisfaction is None
+    assert result.alpha is None
+    assert result.weights is None
+
+
+@pytest.mark.gdmtools
+@pytest.mark.parametrize("model", list(MODELS))
+@pytest.mark.parametrize("at_cip", ["reference_point", "projection"])
+def test_reference_point_at_cip_is_rejected(model, at_cip):
+    """A decision maker without a direction of improvement is reported, instead of dividing by zero."""
+    _, evaluate = MODELS[model]
+    ideal, nadir = np.array([-5.0, 100.0]), np.array([15.0, 400.0])
+    cip = np.array([10.0, 300.0])
+    rps = np.array([[0.0, 200.0], [5.0, 150.0], [2.0, 250.0]])
+    projections = None
+    if at_cip == "reference_point":
+        rps[1] = cip
+    else:
+        projections = rps - 1.0
+        projections[1] = cip
+
+    with pytest.raises(ValueError, match=r"indices \[1\]"):
+        solve_grp_subproblem(rps, cip, ideal, nadir, model, projections=projections)
+    with pytest.raises(ValueError, match=r"indices \[1\]"):
+        evaluate(rps[0], rps, cip, ideal, nadir, projections)
 
 
 @pytest.mark.slow
