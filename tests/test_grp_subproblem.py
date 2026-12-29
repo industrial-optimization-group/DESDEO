@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from desdeo.gdm.grp_subproblem import (
+    MIN_CIP_DISTANCE,
     additive_preference_constraints,
     build_grp_subproblem,
     evaluate_additive_scores,
@@ -376,14 +377,22 @@ def test_degenerate_geometries(model, rps):
 @pytest.mark.parametrize("model", list(MODELS))
 @pytest.mark.parametrize("distance", [0.1, 0.01, 1e-3])
 def test_reference_points_close_to_cip(model, distance):
-    """Scores stay accurate when the reference points are close to the CIP."""
+    """The max-min value depends on the directions of the reference points, but not on their distance from the CIP.
+
+    IPOPT fails for the draws 35, 48 and 81 at some distances, if the norm constraint of the cones model is not divided
+    by the squared distance of the reference point from the CIP.
+    """
     _, evaluate = MODELS[model]
-    rng = np.random.default_rng(3)
     cip, ideal, nadir = np.ones(2), np.zeros(2), np.ones(2)
-    rps = cip - distance * rng.uniform(0.5, 1.5, (4, 2))
-    variables = _solve(rps, cip, ideal, nadir, model)
-    grp, scores = _grp_and_scores(variables, 2, 4)
-    assert np.allclose(scores, evaluate(grp, rps, cip, ideal, nadir), atol=SCORE_ATOL)
+    for seed in (0, 1, 2, 3, 35, 48, 81):
+        improvements = np.random.default_rng(seed).uniform(0.05, 1.0, (4, 2))
+        far_vars = _solve(cip - improvements, cip, ideal, nadir, model)
+
+        rps = cip - distance * improvements
+        variables = _solve(rps, cip, ideal, nadir, model)
+        grp, scores = _grp_and_scores(variables, 2, 4)
+        assert np.allclose(scores, evaluate(grp, rps, cip, ideal, nadir), atol=SCORE_ATOL)
+        assert np.isclose(scores.min(), far_vars["alpha"], atol=SCORE_ATOL)
 
 
 @pytest.mark.gdmtools
@@ -541,6 +550,26 @@ def test_reference_point_at_cip_is_rejected(model, at_cip):
         solve_grp_subproblem(rps, cip, ideal, nadir, model, projections=projections)
     with pytest.raises(ValueError, match=r"indices \[1\]"):
         evaluate(rps[0], rps, cip, ideal, nadir, projections)
+
+
+@pytest.mark.gdmtools
+@pytest.mark.parametrize("model", list(MODELS))
+@pytest.mark.parametrize("too_close", ["reference_point", "projection"])
+def test_solve_grp_subproblem_minimum_distance(model, too_close):
+    """Reference points and projections closer than the minimum distance to the CIP are rejected, others are not."""
+    ideal, nadir = np.array([-5.0, 100.0]), np.array([15.0, 400.0])
+    cip = np.array([10.0, 300.0])
+    rps = np.array([[0.0, 200.0], [5.0, 150.0], [2.0, 250.0]])
+    projections = rps - 1.0
+    points = rps if too_close == "reference_point" else projections
+    direction = np.array([0.6, 0.8]) * (nadir - ideal)  # of unit length in the scaled space
+
+    points[1] = cip - 0.99 * MIN_CIP_DISTANCE * direction
+    with pytest.raises(ValueError, match=r"at least 0.02 away .* indices \[1\]"):
+        solve_grp_subproblem(rps, cip, ideal, nadir, model, projections=projections)
+
+    points[1] = cip - MIN_CIP_DISTANCE * direction
+    assert solve_grp_subproblem(rps, cip, ideal, nadir, model, projections=projections).success
 
 
 @pytest.mark.slow

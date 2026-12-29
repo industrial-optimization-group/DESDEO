@@ -51,13 +51,24 @@ MIN_DIRECTION_NORM = 1e-8
 """Reference points (or projections) closer than this to the CIP in the scaled space are treated as being at the CIP."""
 
 
-def _check_directions(directions: np.ndarray) -> None:
-    """Raises a `ValueError` if a decision maker has no direction of improvement, as their score is then undefined."""
-    at_cip = np.flatnonzero(np.linalg.norm(directions, axis=1) <= MIN_DIRECTION_NORM)
-    if at_cip.size > 0:
+MIN_CIP_DISTANCE = 0.02
+"""The minimum distance of the reference points and their projections from the CIP in `solve_grp_subproblem`.
+
+A Euclidean distance in the scaled space. The solver can return a wrong GRP for the symmetric cones model without
+reporting a failure if a reference point is extremely close to the CIP (observed at 3e-4 and closer), and the smoothing
+of the norm starts to affect the GRP if a reference point is much closer to the CIP than its projection is.
+"""
+
+
+def _check_directions(directions: np.ndarray, min_norm: float = MIN_DIRECTION_NORM) -> None:
+    """Raises a `ValueError` if the scaled direction of improvement of a decision maker is shorter than `min_norm`."""
+    # the small relative tolerance is for reference points placed exactly at the minimum distance
+    too_close = np.flatnonzero(np.linalg.norm(directions, axis=1) < min_norm * (1.0 - 1e-6))
+    if too_close.size > 0:
         msg = (
-            "The reference point (or its projection) must differ from the current iteration point, "
-            f"but it does not for the decision makers with indices {at_cip.tolist()}."
+            f"The reference points and their projections must be at least {min_norm} away from the current iteration "
+            "point in the objective space scaled to [0, 1], but they are not for the decision makers with indices "
+            f"{too_close.tolist()}."
         )
         raise ValueError(msg)
 
@@ -367,13 +378,15 @@ def symmetric_cones_preference_constraints(
         # 2d. Magnitude of v_m (non-linear quadratic equality, smoothed relative to ||d_m||^2).
         # Must be an equality: as an inequality the solver leaves norm_v_m too large for the decision makers that
         # do not determine the max-min value, which makes their reported scores s_m wrong.
+        # Divided by ||d_m||^2, since otherwise the terms can be smaller than the tolerance of the solver when the
+        # reference point is close to the CIP.
         v_sq_terms = " + ".join([f"v_{m}_{k}**2" for k in range(k_objs)])
         constraints.append(
             Constraint(
                 name=f"Norm_v_{m}",
                 symbol=f"c_normv_{m}",
                 cons_type=ConstraintTypeEnum.EQ,
-                func=f"norm_v_{m}**2 - ({v_sq_terms} + {eps_m})",
+                func=f"(norm_v_{m}**2 - ({v_sq_terms})) / {d_m_norm_sq} - {NORM_SMOOTHING_EPS}",
                 is_linear=False,
                 is_twice_differentiable=True,
             )
@@ -485,7 +498,8 @@ def build_grp_subproblem(
     All inputs are scaled to [0, 1] inside the subproblem. The reference points are assumed to dominate
     the current iteration point `cip`, and to be at a reasonable distance from it (at least about 1e-2 in
     the scaled space; the symmetric cones model gets numerically harder to solve the closer a reference point is
-    to the `cip`); this is the responsibility of the caller. Only a reference point at the `cip` is rejected.
+    to the `cip`); this is the responsibility of the caller. Only a reference point at the `cip` is rejected
+    here, while `solve_grp_subproblem` requires the distance to be at least `MIN_CIP_DISTANCE`.
 
     Args:
         rps (np.ndarray): An array of shape (m_dms, k_objs) containing the individual reference points.
@@ -693,7 +707,8 @@ def solve_grp_subproblem(
 
     Raises:
         ValueError: If `preference_model` is not one of the available models, or if the reference point of a
-            decision maker, or its projection when given, is at the `cip`.
+            decision maker, or its projection when given, is closer than `MIN_CIP_DISTANCE` to the `cip` in the
+            scaled space.
 
     Returns:
         GRPResult: The GRP, the evaluation scores, the max-min value and the weights.
@@ -702,6 +717,10 @@ def solve_grp_subproblem(
         msg = f"Unknown preference model {preference_model!r}; expected one of {sorted(PREFERENCE_MODELS)}."
         raise ValueError(msg)
     factory, evaluate = PREFERENCE_MODELS[preference_model]
+
+    for points in (rps, projections):
+        if points is not None:
+            _check_directions((points - cip) / (nadir - ideal), MIN_CIP_DISTANCE)
 
     m_dms, k_objs = rps.shape
     problem = build_grp_subproblem(

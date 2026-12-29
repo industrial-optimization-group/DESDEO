@@ -17,7 +17,9 @@ This project follows **Keep a Changelog** and **Semantic Versioning**:
 - Added `solve_grp_subproblem` to `desdeo.gdm`, which builds and solves the Group
   Reference Point (GRP) subproblem in one call and returns a `GRPResult` with the
   GRP, the evaluation scores and the weights of the decision makers. If the
-  solver fails, `success` is `False` and no GRP is returned.
+  solver fails, `success` is `False` and no GRP is returned. The reference points
+  and their projections must be at least 0.02 away from the current iteration
+  point in the objective space scaled to [0, 1].
 - Added `evaluate_additive_scores` and `evaluate_symmetric_cones_scores` to
   `desdeo.gdm`, which compute the evaluation scores of any point without a solver.
 - Added a `preference_kwargs` argument to `build_grp_subproblem`, e.g., for setting
@@ -34,6 +36,8 @@ This project follows **Keep a Changelog** and **Semantic Versioning**:
   `desdeo/gdm/grp_subproblem.py`, which could be too low for decision makers other
   than the worst-off in versions 2.8.0 and 2.9.0. The group reference points were
   not affected.
+- Fixed solver failures of the symmetric cones model when reference points are close
+  to the current iteration point.
 
 ---
 
