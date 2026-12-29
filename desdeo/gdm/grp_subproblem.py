@@ -36,28 +36,29 @@ BOUND_MARGIN = 2.0
 """Safety factor of the bounds derived for the auxiliary variables of the symmetric cones model."""
 
 NORM_SMOOTHING_EPS = 1e-8
-"""Relative smoothing of the squared norm of the deviation vector in the symmetric cones model.
+"""Smoothing of the norm of the deviation in the symmetric cones model, `sqrt(||v||**2 + NORM_SMOOTHING_EPS)`.
 
-The constraint `norm_v**2 = ||v||**2` has a vanishing gradient where `norm_v = v = 0`, i.e., when the candidate GRP lies
-exactly on a decision maker's direction. Gradient based solvers like IPOPT can stall there and report an optimal
-solution that is not. For decision maker `m`, `NORM_SMOOTHING_EPS * ||d_m||**2` is added to the squared norm, which
-keeps `norm_v_m >= sqrt(NORM_SMOOTHING_EPS) * ||d_m||`. Scaling with the squared distance `||d_m||` of the reference
-point from the CIP keeps the bias of the score `s_m` at most `cone_ratio * sqrt(NORM_SMOOTHING_EPS)` (1e-4 for the
-default cone) however close the reference point is to the CIP; an absolute smoothing would bias the score by
-`1e-4 / ||d_m||`.
+The norm is not differentiable at `v = 0`, i.e., when the candidate GRP lies exactly on a decision maker's direction,
+which gradient based solvers like IPOPT need. The deviation `v` is measured relative to the distance of the reference
+point from the CIP, so the bias of a score is at most `cone_ratio * sqrt(NORM_SMOOTHING_EPS)` (1e-4 for the default
+cone) however close the reference point is to the CIP.
 """
 
-MIN_DIRECTION_NORM = 1e-8
-"""Reference points (or projections) closer than this to the CIP in the scaled space are treated as being at the CIP."""
+MIN_CIP_DISTANCE = 1e-4
+"""The minimum distance of a reference point (or its projection) from the CIP in the objective space scaled to [0, 1].
+
+A reference point at the CIP has no direction of improvement, which leaves the score undefined.
+"""
 
 
 def _check_directions(directions: np.ndarray) -> None:
-    """Raises a `ValueError` if a decision maker has no direction of improvement, as their score is then undefined."""
-    at_cip = np.flatnonzero(np.linalg.norm(directions, axis=1) <= MIN_DIRECTION_NORM)
-    if at_cip.size > 0:
+    """Raises a `ValueError` if the scaled direction of some decision maker is shorter than `MIN_CIP_DISTANCE`."""
+    too_close = np.flatnonzero(np.linalg.norm(directions, axis=1) < MIN_CIP_DISTANCE)
+    if too_close.size > 0:
         msg = (
-            "The reference point (or its projection) must differ from the current iteration point, "
-            f"but it does not for the decision makers with indices {at_cip.tolist()}."
+            f"The reference point (or its projection) must be at least {MIN_CIP_DISTANCE} away from the current "
+            "iteration point in the objective space scaled to [0, 1], but it is not for the decision makers with "
+            f"indices {too_close.tolist()}."
         )
         raise ValueError(msg)
 
@@ -217,9 +218,9 @@ def symmetric_cones_preference_constraints(
     This gives symmetric, V-shaped indifference curves (a cone) with half-angle `phi`,
     `tan(phi) = (1 - cone_alpha) / cone_alpha`: `cone_alpha = 0.5` is a 45 degree cone, and a larger
     `cone_alpha` gives a narrower, stricter cone.
-    The norm of the deviation is smoothed relative to the distance of the reference point from the CIP
-    (see `NORM_SMOOTHING_EPS`) to keep the non-linear constraints numerically stable for
-    gradient-based solvers (like IPOPT).
+    The progress and the deviation are measured relative to the distance `||d_m||` of the reference point from the
+    CIP. This keeps the variables of the model at the same scale, and the model solvable by gradient-based solvers
+    (like IPOPT), also when a reference point is close to the CIP. The norm is smoothed, see `NORM_SMOOTHING_EPS`.
     The inputs are expected to be already scaled to [0, 1], as done by `build_grp_subproblem`.
 
     Args:
@@ -251,50 +252,43 @@ def symmetric_cones_preference_constraints(
     constraints = []
     cone_ratio = cone_alpha / (1.0 - cone_alpha)
     max_dist = _max_distance(rps, scale_points, cip)
-    bound = BOUND_MARGIN * max_dist
+    initial_direction = np.mean(rps, axis=0) - cip  # the initial value of the GRP is the mean of the RPs
 
     for m in range(m_dms):
         d_m = scale_points[m, :] - cip
-        d_m_norm_sq = np.sum(d_m**2)
-        d_m_norm = np.sqrt(d_m_norm_sq)
+        d_m_norm = np.linalg.norm(d_m)
         d_m_hat = d_m / d_m_norm
-        eps_m = NORM_SMOOTHING_EPS * d_m_norm_sq
 
-        # --- 1. Auxiliary Variables ---
-        # The bounds follow from the GRP being at most max_dist away from the CIP, with a safety margin.
-        t_bound = BOUND_MARGIN * max_dist / d_m_norm
+        # The GRP is at most max_dist away from the CIP, so t_m and v_m are at most max_dist / ||d_m||.
+        bound = BOUND_MARGIN * max_dist / d_m_norm
+        initial_t = initial_direction @ d_m_hat / d_m_norm
+        initial_v = initial_direction / d_m_norm - initial_t * d_m_hat
+
+        # --- 1. Forward progress t_m along d_m (1 at the reference point) ---
         aux_variables.append(
             Variable(
                 name=f"t_DM_{m}",
                 symbol=f"t_{m}",
                 variable_type=VariableTypeEnum.real,
-                lowerbound=-t_bound,
-                upperbound=t_bound,
-                initial_value=1.0,
+                lowerbound=-bound,
+                upperbound=bound,
+                initial_value=initial_t,
             )
         )
-        aux_variables.append(
-            Variable(
-                name=f"norm_v_DM_{m}",
-                symbol=f"norm_v_{m}",
-                variable_type=VariableTypeEnum.real,
-                lowerbound=0.0,
-                upperbound=bound,
-                initial_value=0.0,
+        t_terms = " + ".join([f"({d_m_hat[k] / d_m_norm} * (cgrp_scaled_{k} - {cip[k]}))" for k in range(k_objs)])
+        constraints.append(
+            Constraint(
+                name=f"Progress_{m}",
+                symbol=f"c_t_{m}",
+                cons_type=ConstraintTypeEnum.EQ,
+                func=f"t_{m} - ({t_terms})",
+                is_linear=True,
+                is_twice_differentiable=True,
             )
         )
 
+        # --- 2. Lateral deviation v_m: the rest of the direction from the CIP to the GRP, orthogonal to d_m ---
         for k in range(k_objs):
-            aux_variables.append(
-                Variable(
-                    name=f"b_{m}_{k}",
-                    symbol=f"b_{m}_{k}",
-                    variable_type=VariableTypeEnum.real,
-                    lowerbound=cip[k] - bound,
-                    upperbound=cip[k] + bound,
-                    initial_value=cip[k],
-                )
-            )
             aux_variables.append(
                 Variable(
                     name=f"v_{m}_{k}",
@@ -302,97 +296,29 @@ def symmetric_cones_preference_constraints(
                     variable_type=VariableTypeEnum.real,
                     lowerbound=-bound,
                     upperbound=bound,
-                    initial_value=0.0,
+                    initial_value=initial_v[k],
                 )
             )
-            aux_variables.append(
-                Variable(
-                    name=f"x_{m}_{k}",
-                    symbol=f"x_{m}_{k}",
-                    variable_type=VariableTypeEnum.real,
-                    lowerbound=cip[k] - bound * (1.0 + cone_ratio),
-                    upperbound=cip[k] + bound * (1.0 + cone_ratio),
-                    initial_value=scale_points[m, k],
-                )
-            )
-
-        # --- 2. Geometric Constraints ---
-        # 2a. b_m lies on direction vector
-        for k in range(k_objs):
-            constraints.append(
-                Constraint(
-                    name=f"Line_Eq_b_{m}_{k}",
-                    symbol=f"c_b_{m}_{k}",
-                    cons_type=ConstraintTypeEnum.EQ,
-                    func=f"b_{m}_{k} - ({cip[k]} + t_{m} * {d_m[k]})",
-                    is_linear=True,
-                    is_twice_differentiable=True,
-                )
-            )
-
-        # 2b. Orthogonality
-        ortho_terms = " + ".join([f"({d_m[k]} * (cgrp_scaled_{k} - b_{m}_{k}))" for k in range(k_objs)])
-        constraints.append(
-            Constraint(
-                name=f"Orthogonality_{m}",
-                symbol=f"c_ortho_{m}",
-                cons_type=ConstraintTypeEnum.EQ,
-                func=ortho_terms,
-                is_linear=True,
-                is_twice_differentiable=True,
-            )
-        )
-
-        # 2c. Deviation vector v_m
-        for k in range(k_objs):
             constraints.append(
                 Constraint(
                     name=f"Dev_Vec_{m}_{k}",
                     symbol=f"c_v_{m}_{k}",
                     cons_type=ConstraintTypeEnum.EQ,
-                    func=f"v_{m}_{k} - (cgrp_scaled_{k} - b_{m}_{k})",
+                    func=f"v_{m}_{k} - ((cgrp_scaled_{k} - {cip[k]}) / {d_m_norm} - t_{m} * {d_m_hat[k]})",
                     is_linear=True,
                     is_twice_differentiable=True,
                 )
             )
 
-        # 2d. Magnitude of v_m (non-linear quadratic equality, smoothed relative to ||d_m||^2).
-        # Must be an equality: as an inequality the solver leaves norm_v_m too large for the decision makers that
-        # do not determine the max-min value, which makes their reported scores s_m wrong.
+        # --- 3. Score s_m: the progress minus the penalized, smoothed norm of the deviation ---
         v_sq_terms = " + ".join([f"v_{m}_{k}**2" for k in range(k_objs)])
-        constraints.append(
-            Constraint(
-                name=f"Norm_v_{m}",
-                symbol=f"c_normv_{m}",
-                cons_type=ConstraintTypeEnum.EQ,
-                func=f"norm_v_{m}**2 - ({v_sq_terms} + {eps_m})",
-                is_linear=False,
-                is_twice_differentiable=True,
-            )
-        )
-
-        # 2e. Equivalent point x_m
-        for k in range(k_objs):
-            constraints.append(
-                Constraint(
-                    name=f"Eq_Point_{m}_{k}",
-                    symbol=f"c_x_{m}_{k}",
-                    cons_type=ConstraintTypeEnum.EQ,
-                    func=f"x_{m}_{k} - (b_{m}_{k} - norm_v_{m} * {cone_ratio} * {d_m_hat[k]})",
-                    is_linear=True,
-                    is_twice_differentiable=True,
-                )
-            )
-
-        # 2f. Final score s_m (Dot product normalized across all k dimensions)
-        s_terms = " + ".join([f"({d_m[k]} * (x_{m}_{k} - {cip[k]}))" for k in range(k_objs)])
         constraints.append(
             Constraint(
                 name=f"Cone_Eval_{m}",
                 symbol=f"c_pref_{m}",
                 cons_type=ConstraintTypeEnum.EQ,
-                func=f"s_{m} - (({s_terms}) / {d_m_norm_sq})",
-                is_linear=True,
+                func=f"s_{m} - (t_{m} - {cone_ratio} * Sqrt({v_sq_terms} + {NORM_SMOOTHING_EPS}))",
+                is_linear=False,
                 is_twice_differentiable=True,
             )
         )
@@ -475,9 +401,8 @@ def build_grp_subproblem(
     preference model evaluates directions and scales the scores. The specified local preference
     and fairness models are then applied.
     All inputs are scaled to [0, 1] inside the subproblem. The reference points are assumed to dominate
-    the current iteration point `cip`, and to be at a reasonable distance from it (at least about 1e-2 in
-    the scaled space; the symmetric cones model gets numerically harder to solve the closer a reference point is
-    to the `cip`); this is the responsibility of the caller. Only a reference point at the `cip` is rejected.
+    the current iteration point `cip`; this is the responsibility of the caller. Only reference points closer than
+    `MIN_CIP_DISTANCE` to the `cip` in the scaled space are rejected.
 
     Args:
         rps (np.ndarray): An array of shape (m_dms, k_objs) containing the individual reference points.
@@ -495,7 +420,8 @@ def build_grp_subproblem(
             e.g., `{"cone_alpha": 0.3}` for `symmetric_cones_preference_constraints`. Defaults to None.
 
     Raises:
-        ValueError: If the reference point of a decision maker, or its projection when given, is at the `cip`.
+        ValueError: If the reference point of a decision maker, or its projection when given, is closer than
+            `MIN_CIP_DISTANCE` to the `cip` in the scaled space.
 
     Returns:
         Problem: The fully assembled DESDEO `Problem` object, ready to be passed to a solver.
@@ -685,7 +611,8 @@ def solve_grp_subproblem(
 
     Raises:
         ValueError: If `preference_model` is not one of the available models, or if the reference point of a
-            decision maker, or its projection when given, is at the `cip`.
+            decision maker, or its projection when given, is closer than `MIN_CIP_DISTANCE` to the `cip` in the
+            scaled space.
 
     Returns:
         GRPResult: The GRP, the evaluation scores, the max-min value and the weights.

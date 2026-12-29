@@ -26,7 +26,11 @@ This project follows **Keep a Changelog** and **Semantic Versioning**:
 #### Changed
 
 - `build_grp_subproblem` raises a `ValueError` if the reference point of a decision
-  maker, or its projection, is at the current iteration point.
+  maker, or its projection, is closer than 1e-4 to the current iteration point in
+  the objective space scaled to [0, 1].
+- Reformulated the symmetric cones model relative to the distance of each reference
+  point from the current iteration point. This fixes solver failures when reference
+  points are close to the current iteration point. The model itself is the same.
 
 #### Fixed
 
