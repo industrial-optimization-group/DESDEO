@@ -8,6 +8,35 @@ This project follows **Keep a Changelog** and **Semantic Versioning**:
 - SemVer: https://semver.org/
 - Changelogs are generated using an LLM and curated by a human
 
+## [Unreleased]
+
+### Core logic
+
+#### Added
+
+- Added `solve_grp_subproblem` to `desdeo.gdm`, which builds and solves the Group
+  Reference Point (GRP) subproblem in one call and returns a `GRPResult` with the
+  GRP, the evaluation scores and the weights of the decision makers. If the
+  solver fails, `success` is `False` and no GRP is returned.
+- Added `evaluate_additive_scores` and `evaluate_symmetric_cones_scores` to
+  `desdeo.gdm`, which compute the evaluation scores of any point without a solver.
+- Added a `preference_kwargs` argument to `build_grp_subproblem`, e.g., for setting
+  the `cone_alpha` of the symmetric cones model.
+
+#### Changed
+
+- `build_grp_subproblem` raises a `ValueError` if the reference point of a decision
+  maker, or its projection, is at the current iteration point.
+
+#### Fixed
+
+- Fixed the evaluation scores of the symmetric cones model in
+  `desdeo/gdm/grp_subproblem.py`, which could be too low for decision makers other
+  than the worst-off in versions 2.8.0 and 2.9.0. The group reference points were
+  not affected.
+
+---
+
 ## [Version template]
 
 ### Core logic
