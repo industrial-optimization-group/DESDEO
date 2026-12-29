@@ -88,7 +88,7 @@ def evaluate_additive_scores(
     nadir: np.ndarray,
     projections: np.ndarray | None = None,
 ) -> np.ndarray:
-    """Evaluates the additive satisfaction `s_m` of each decision maker at a candidate GRP.
+    """Computes the additive evaluation score `s_m` of each decision maker at a candidate GRP.
 
     Pure numpy evaluation of `s_m = d_m . (g - c) / ||d_m||^2` in the objective space scaled to [0, 1]
     (with `d_m` the direction from the CIP `c` to the reference point or its projection), i.e., the same
@@ -120,7 +120,7 @@ def evaluate_symmetric_cones_scores(
     projections: np.ndarray | None = None,
     cone_alpha: float = 0.5,
 ) -> np.ndarray:
-    """Evaluates the symmetric cones satisfaction `s_m` of each decision maker at a candidate GRP.
+    """Computes the symmetric cones evaluation score `s_m` of each decision maker at a candidate GRP.
 
     Pure numpy evaluation of `s_m = P_m - beta * ||v_m|| / ||d_m||` in the objective space scaled to [0, 1],
     where `P_m = d_m . (g - c) / ||d_m||^2` is the forward progress along the decision maker's direction `d_m`,
@@ -401,7 +401,7 @@ def symmetric_cones_preference_constraints(
 
 
 def maxmin_fairness_constraints(n_dms: int) -> list[Constraint]:
-    """Generates constraints linking the fairness variable to individual satisfaction scores.
+    """Generates constraints linking the fairness variable to individual evaluation scores.
 
     Creates linear bounds of the form `alpha <= s_m` for each decision maker. This allows
     the optimization solver to evaluate the Rawlsian fairness of a candidate group reference point.
@@ -431,7 +431,7 @@ def maxmin_fairness_objective() -> list[Objective]:
     """Generates the objective function to maximize group fairness.
 
     Formulates the objective to maximize the `alpha` variable, which represents the
-    satisfaction score of the worst-off decision maker, achieving a max-min equilibrium.
+    evaluation score of the worst-off decision maker, achieving a max-min equilibrium.
 
     Note:
         Because this is defined with `maximize=True`, DESDEO's `PyomoIpoptSolver`
@@ -445,7 +445,7 @@ def maxmin_fairness_objective() -> list[Objective]:
     """
     return [
         Objective(
-            name="Maximize_Minimum_Satisfaction",
+            name="Maximize_Minimum_Evaluation_Score",
             symbol="obj_alpha",
             func="alpha",
             maximize=True,
@@ -514,7 +514,7 @@ def build_grp_subproblem(
     grp_upper = rps_scaled.max(axis=0) + GRP_BOUND_PADDING
     unscaled_ends = np.stack([grp_lower * ranges + ideal, grp_upper * ranges + ideal])
 
-    # The satisfaction scores and alpha are defined by equalities and are left unbounded: their magnitude
+    # The evaluation scores and alpha are defined by equalities and are left unbounded: their magnitude
     # grows as 1 / distance of the reference point from the CIP.
     variables = [
         Variable(
@@ -538,7 +538,7 @@ def build_grp_subproblem(
         )
         variables.append(
             Variable(
-                name=f"Satisfaction_DM_{m}",
+                name=f"Evaluation_Score_DM_{m}",
                 symbol=f"s_{m}",
                 variable_type=VariableTypeEnum.real,
                 initial_value=0.0,
@@ -631,10 +631,10 @@ class GRPResult(BaseModel):
 
     grp: np.ndarray | None
     """The group reference point in the original objective space, shape (k_objs,)."""
-    satisfaction: np.ndarray | None
-    """The exact satisfaction score `s_m` of each decision maker at `grp`, shape (m_dms,)."""
+    evaluation_scores: np.ndarray | None
+    """The exact evaluation score `s_m` of each decision maker at `grp`, shape (m_dms,)."""
     alpha: float | None
-    """The max-min value, i.e., the satisfaction of the worst-off decision maker."""
+    """The max-min value, i.e., the evaluation score of the worst-off decision maker."""
     weights: np.ndarray | None
     """The convex combination weights of the reference points that define `grp`, shape (m_dms,)."""
     success: bool
@@ -664,7 +664,7 @@ def solve_grp_subproblem(
     """Finds the max-min fair Group Reference Point (GRP) for a group of decision makers.
 
     Builds the GRP subproblem with `build_grp_subproblem`, solves it, and returns the GRP in the original objective
-    space together with the exact satisfaction scores of the decision makers. Works for any number of objectives.
+    space together with the exact evaluation scores of the decision makers. Works for any number of objectives.
 
     Args:
         rps (np.ndarray): An array of shape (m_dms, k_objs) containing the individual reference points.
@@ -688,7 +688,7 @@ def solve_grp_subproblem(
             decision maker, or its projection when given, is at the `cip`.
 
     Returns:
-        GRPResult: The GRP, the satisfaction scores, the max-min value and the weights.
+        GRPResult: The GRP, the evaluation scores, the max-min value and the weights.
     """
     if preference_model not in PREFERENCE_MODELS:
         msg = f"Unknown preference model {preference_model!r}; expected one of {sorted(PREFERENCE_MODELS)}."
@@ -712,21 +712,23 @@ def solve_grp_subproblem(
         grp_solver = solver(problem) if solver_options is None else solver(problem, solver_options)
         result = grp_solver.solve("obj_alpha_min")
     except Exception as error:
-        return GRPResult(grp=None, satisfaction=None, alpha=None, weights=None, success=False, message=str(error))
+        return GRPResult(grp=None, evaluation_scores=None, alpha=None, weights=None, success=False, message=str(error))
 
     if not result.success:
         # The solver stopped before reaching an optimum: its last point is not a max-min fair GRP.
-        return GRPResult(grp=None, satisfaction=None, alpha=None, weights=None, success=False, message=result.message)
+        return GRPResult(
+            grp=None, evaluation_scores=None, alpha=None, weights=None, success=False, message=result.message
+        )
 
     variables = result.optimal_variables
     grp_scaled = np.array([variables[f"cgrp_scaled_{k}"] for k in range(k_objs)])
     grp = grp_scaled * (nadir - ideal) + ideal
-    satisfaction = evaluate(grp, rps, cip, ideal, nadir, projections, **(preference_kwargs or {}))
+    evaluation_scores = evaluate(grp, rps, cip, ideal, nadir, projections, **(preference_kwargs or {}))
 
     return GRPResult(
         grp=grp,
-        satisfaction=satisfaction,
-        alpha=float(np.min(satisfaction)),
+        evaluation_scores=evaluation_scores,
+        alpha=float(np.min(evaluation_scores)),
         weights=np.array([variables[f"w_{m}"] for m in range(m_dms)]),
         success=True,
         message=result.message,

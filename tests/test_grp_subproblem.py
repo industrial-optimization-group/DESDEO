@@ -38,7 +38,7 @@ MODELS = {
 SCORE_ATOL = 1e-3
 
 # Setups of the group reference point paper (ZDT1, ideal = (0, 0), nadir = (1, 1)): CIP, RPs and the expected
-# GRP and satisfaction scores of the symmetric cones (cone_alpha = 0.5) and additive models.
+# GRP and evaluation scores of the symmetric cones (cone_alpha = 0.5) and additive models.
 PAPER_SETUPS = {
     "example_1": {
         "cip": [1.0, 1.0],
@@ -255,7 +255,7 @@ def test_binh_and_korn():
 @pytest.mark.gdmtools
 @pytest.mark.parametrize("setup_name", list(PAPER_SETUPS))
 def test_paper_examples(setup_name):
-    """The GRPs and satisfaction scores of the paper examples are reproduced."""
+    """The GRPs and evaluation scores of the paper examples are reproduced."""
     setup = PAPER_SETUPS[setup_name]
     rps, cip = np.array(setup["rps"]), np.array(setup["cip"])
     ideal, nadir = np.zeros(2), np.ones(2)
@@ -345,7 +345,7 @@ def test_maximized_objective_is_mirrored(model):
 @pytest.mark.gdmtools
 @pytest.mark.parametrize("model", list(MODELS))
 def test_identical_reference_points(model):
-    """If all DMs agree, the GRP is their common reference point and everyone is fully satisfied."""
+    """If all DMs agree, the GRP is their common reference point and every evaluation score is one."""
     rps, cip = np.array([[0.6, 0.7]] * 4), np.array([1.0, 1.0])
     variables = _solve(rps, cip, np.zeros(2), np.ones(2), model)
     grp, scores = _grp_and_scores(variables, 2, 4)
@@ -438,11 +438,11 @@ def test_solve_grp_subproblem(model):
 
     assert result.success
     assert result.grp.shape == (3,)
-    assert result.satisfaction.shape == (4,)
+    assert result.evaluation_scores.shape == (4,)
     assert result.weights.shape == (4,)
     assert np.allclose(result.grp, manual_grp, atol=1e-4 * (nadir - ideal))
-    assert np.allclose(result.satisfaction, evaluate(result.grp, rps, cip, ideal, nadir), atol=1e-12)
-    assert np.isclose(result.alpha, result.satisfaction.min())
+    assert np.allclose(result.evaluation_scores, evaluate(result.grp, rps, cip, ideal, nadir), atol=1e-12)
+    assert np.isclose(result.alpha, result.evaluation_scores.min())
     assert np.isclose(result.weights.sum(), 1.0, atol=1e-6)
     assert np.allclose(result.grp, result.weights @ rps, atol=1e-4 * (nadir - ideal))
 
@@ -455,7 +455,7 @@ def test_solve_grp_subproblem_options_and_errors():
     result = solve_grp_subproblem(rps, cip, ideal, nadir, "cones", preference_kwargs={"cone_alpha": 0.2})
     assert result.success
     exact = evaluate_symmetric_cones_scores(result.grp, rps, cip, ideal, nadir, cone_alpha=0.2)
-    assert np.allclose(result.satisfaction, exact)
+    assert np.allclose(result.evaluation_scores, exact)
 
     with pytest.raises(ValueError, match="Unknown preference model"):
         solve_grp_subproblem(rps, cip, ideal, nadir, "median")  # type: ignore[arg-type]
@@ -483,7 +483,7 @@ def test_solve_grp_subproblem_with_projections(model, expected_grp, expected_s):
 
     assert result.success
     assert np.allclose(result.grp, expected_grp, atol=SCORE_ATOL)
-    assert np.allclose(result.satisfaction, expected_s, atol=SCORE_ATOL)
+    assert np.allclose(result.evaluation_scores, expected_s, atol=SCORE_ATOL)
     assert np.allclose(result.grp, result.weights @ rps, atol=1e-5)
 
 
@@ -516,7 +516,7 @@ def test_solve_grp_subproblem_failure(model, solver_kwargs, message):
     assert not result.success
     assert message in result.message
     assert result.grp is None
-    assert result.satisfaction is None
+    assert result.evaluation_scores is None
     assert result.alpha is None
     assert result.weights is None
 
